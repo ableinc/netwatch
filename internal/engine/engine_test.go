@@ -1,0 +1,350 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime/pprof"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/ableinc/netwatch/internal/capture"
+	"github.com/ableinc/netwatch/internal/config"
+	"github.com/ableinc/netwatch/internal/decode"
+	"github.com/ableinc/netwatch/internal/discovery"
+	"github.com/ableinc/netwatch/internal/flows"
+	"github.com/ableinc/netwatch/internal/store"
+	tp "github.com/ableinc/netwatch/internal/testpkt"
+)
+
+var update = flag.Bool("update", false, "rewrite the pcap fixture and golden file")
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	// The leak profile runs a GC and lists goroutines blocked forever.
+	var buf bytes.Buffer
+	p := pprof.Lookup("goroutineleak")
+	if err := p.WriteTo(&buf, 1); err != nil || p.Count() > 0 {
+		fmt.Fprintf(os.Stderr, "leaked goroutines (%v):\n%s", err, buf.String())
+		code = 1
+	}
+	os.Exit(code)
+}
+
+func newEngine(t *testing.T, src capture.Source, replay bool, mod func(*Options)) *Engine {
+	t.Helper()
+	c := config.Default()
+	c.StateDir = t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(c.StateDir, "n.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	o := Options{Config: &c, Source: src, Store: st, Replay: replay, Nets: discovery.NewNets(nil, []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}),
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if mod != nil {
+		mod(&o)
+	}
+	e, err := New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// describe renders everything the engine stored in a stable text form.
+func describe(t *testing.T, s *store.Store) string {
+	t.Helper()
+	ctx := context.Background()
+	var b strings.Builder
+	devs, err := s.Devices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range devs {
+		fmt.Fprintf(&b, "device %s vendor=%q host=%q type=%q random=%v online=%v router=%v addrs=", d.ID, d.Vendor, d.Hostname, d.Type, d.RandomMAC, d.Online, d.Hints.Router)
+		for _, a := range d.Addrs {
+			fmt.Fprintf(&b, "%s ", a.IP)
+		}
+		b.WriteByte('\n')
+	}
+	fl, err := s.Flows(ctx, store.FlowQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(fl)
+	for _, f := range fl {
+		fmt.Fprintf(&b, "flow %s %s:%d > %s:%d %s app=%s enc=%s domain=%s/%s alpn=%s state=%s pkts=%d/%d retrans=%d sensitive=%q dev=%s>%s\n", f.Transport, f.Client, f.ClientPort, f.Server, f.ServerPort,
+			f.Direction, f.App, f.Encrypted, f.Domain, f.DomainSrc, f.ALPN, f.State, f.PktsOut, f.PktsIn, f.Retrans, f.Sensitive, f.ClientDevice, f.ServerDevice)
+	}
+	as, err := s.Alerts(ctx, "", false, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(as)
+	for _, a := range as {
+		fmt.Fprintf(&b, "alert %s %s %s %q\n", a.Time.Sub(tp.ScenarioStart).Round(time.Second), a.Kind, a.Severity, a.Title)
+	}
+	return b.String()
+}
+
+func TestReplayGolden(t *testing.T) {
+	fixture, golden := filepath.Join("testdata", "home.pcap"), filepath.Join("testdata", "home.golden")
+	if *update {
+		var buf bytes.Buffer
+		pw, err := capture.NewPcapWriter(&buf, decode.LinkEthernet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tp.Scenario(pw.Write); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fixture, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, err := capture.OpenPcap(fixture, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	e := newEngine(t, src, true, nil)
+	if err := e.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := describe(t, e.Store())
+	if *update {
+		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("output differs from %s; got:\n%s", golden, got)
+	}
+	if s := e.Status(); s.DecodeErrors+s.QueueDrops+s.ParserPanics+s.WriteErrors != 0 {
+		t.Errorf("unexpected errors: %+v", s)
+	}
+	// The metadata-only promise: the password in the fixture is nowhere on disk.
+	files, _ := filepath.Glob(filepath.Join(e.Config().StateDir, "n.db*"))
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err != nil || bytes.Contains(b, []byte("hunter2")) {
+			t.Errorf("%s contains payload (or %v)", f, err)
+		}
+	}
+	// Byte totals must match the capture: rollups lose nothing.
+	ctx := t.Context()
+	var flowBytes, rolled uint64
+	fl, _ := e.Store().Flows(ctx, store.FlowQuery{Filter: flows.Filter{Device: tp.Laptop.MAC.String()}})
+	for _, f := range fl {
+		flowBytes += f.BytesIn + f.BytesOut
+	}
+	pts, _ := e.Store().Rollup(ctx, tp.Laptop.MAC.String(), "d", time.Time{}, time.Now().AddDate(1, 0, 0))
+	for _, p := range pts {
+		rolled += p.BytesIn + p.BytesOut
+	}
+	if flowBytes != rolled || flowBytes < 20000 {
+		t.Errorf("flows total %d bytes, rollups %d", flowBytes, rolled)
+	}
+}
+
+// feed is a live source driven by the test.
+type feed struct{ ch chan []byte }
+
+func (f *feed) LinkType() decode.LinkType { return decode.LinkEthernet }
+func (f *feed) Stats() capture.Stats      { return capture.Stats{} }
+func (f *feed) Close() error              { return nil }
+func (f *feed) Run(ctx context.Context, h capture.Handler) error {
+	for {
+		select {
+		case b := <-f.ch:
+			h.Frame(capture.Frame{Data: b, Time: time.Now(), WireLen: len(b)})
+			h.Flush()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for range 500 {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestLiveFlowsCaptureAndShutdown(t *testing.T) {
+	src := &feed{make(chan []byte)}
+	e := newEngine(t, src, false, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := e.Run(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	alertsCh, unsubscribe := e.Subscribe()
+	defer unsubscribe()
+	web := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}
+	pkt := func(port uint16) []byte { return tp.UDP(tp.Laptop, web, 50000+port, 9999, []byte("payload")) }
+	src.ch <- pkt(1)
+	src.ch <- tp.UDP(tp.Camera, web, 50005, 9999, nil)
+	id := tp.Laptop.MAC.String()
+	eventually(t, "device", func() bool { _, ok := e.Registry().Get(id); return ok })
+
+	if _, err := e.StartCapture("02:02:02:02:02:02", time.Second); err == nil {
+		t.Error("capture of an unknown device accepted")
+	}
+	if _, err := e.StartCapture(id, time.Hour); err == nil {
+		t.Error("capture beyond pcap.max_duration accepted")
+	}
+	c, err := e.StartCapture(id, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.ch <- pkt(2)
+	src.ch <- tp.UDP(tp.Camera, web, 50005, 9999, nil) // another device: must not be captured
+	eventually(t, "captured packet", func() bool { s := e.Status(); return len(s.Capturing) == 1 && s.Capturing[0].Packets == 1 })
+	if _, ok := e.CapturePath(c.ID); ok {
+		t.Error("unfinished capture offered for download")
+	}
+	if !e.StopCapture(c.ID) {
+		t.Error("capture not found")
+	}
+	path, ok := e.CapturePath(c.ID)
+	r, err := capture.OpenPcap(path, "")
+	if !ok || err != nil {
+		t.Fatalf("path %q: %v", path, err)
+	}
+	defer r.Close()
+	if err := r.Run(ctx, handlerFunc(func(f capture.Frame) {
+		if !bytes.Equal(f.Data, pkt(2)) {
+			t.Error("wrong packet in capture file")
+		}
+	})); err != nil || r.Stats().Received != 1 {
+		t.Errorf("%d packets, %v", r.Stats().Received, err)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("capture file mode %v", fi.Mode())
+	}
+	select {
+	case a := <-alertsCh:
+		if a.Kind != "payload_capture" || a.ID == 0 {
+			t.Errorf("alert %+v", a)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("payload capture raised no alert")
+	}
+	if fl := e.LiveFlows(flows.Filter{Device: id}, 1); len(fl) != 1 || fl[0].ClientPort != 50002 {
+		t.Errorf("live flows: %+v", fl)
+	}
+	cancel()
+	wg.Wait()
+	if fl, _ := e.Store().Flows(context.Background(), store.FlowQuery{}); len(fl) != 3 {
+		t.Errorf("%d flows stored at shutdown, want 3", len(fl))
+	}
+}
+
+type handlerFunc func(capture.Frame)
+
+func (h handlerFunc) Frame(f capture.Frame) { h(f) }
+func (h handlerFunc) Flush()                {}
+
+func TestDispatcherDropsWhenWorkersAreBusy(t *testing.T) {
+	e := newEngine(t, &feed{}, false, nil)
+	w := &worker{in: make(chan *batch, 2)}
+	d := &dispatcher{workers: []*worker{w}, cur: make([]*batch, 1), dropped: &e.stats.queueDrops}
+	for range 5 {
+		d.Frame(capture.Frame{Data: []byte("x")})
+		d.Flush()
+	}
+	if got := e.stats.queueDrops.Load(); got != 3 || len(w.in) != 2 {
+		t.Errorf("dropped %d, queued %d", got, len(w.in))
+	}
+}
+
+func TestCaptureTimeLimitAndExpiry(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		var full atomic.Bool
+		cfg := config.Default().Pcap
+		m := &captureManager{dir: dir, cfg: cfg, log: slog.New(slog.DiscardHandler), snaplen: full.Store}
+		c, err := m.start("ip:2001:db8::1", 30*time.Second)
+		if err != nil || !full.Load() {
+			t.Fatalf("start: %v full=%v", err, full.Load())
+		}
+		time.Sleep(29 * time.Second)
+		if len(m.running()) != 1 {
+			t.Error("stopped early")
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if len(m.running()) != 0 || full.Load() {
+			t.Error("capture outlived its time limit")
+		}
+		if l := m.list(); len(l) != 1 || l[0].Device != c.Device || l[0].Active {
+			t.Errorf("list %+v", l)
+		}
+		m.expire(time.Now().Add(6 * 24 * time.Hour))
+		if len(m.list()) != 1 {
+			t.Error("expired too early")
+		}
+		m.expire(time.Now().Add(8 * 24 * time.Hour))
+		if len(m.list()) != 0 {
+			t.Error("payload file kept past retention")
+		}
+		m.close()
+	})
+}
+
+func BenchmarkPipeline(b *testing.B) {
+	c := config.Default()
+	c.StateDir = b.TempDir()
+	st, err := store.Open(b.Context(), filepath.Join(c.StateDir, "n.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer st.Close()
+	e, err := New(b.Context(), Options{Config: &c, Source: &feed{}, Store: st, Nets: discovery.NewNets(nil, nil), Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		b.Fatal(err)
+	}
+	w := e.workers[0]
+	frames := make([]*batch, 40)
+	for i := range frames {
+		frames[i] = &batch{}
+		for j := range 256 {
+			f := tp.TCP(tp.Laptop, tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}, uint16(i*256+j), 443, decode.ACK, 0, 0, make([]byte, 1400))
+			frames[i].pkts = append(frames[i].pkts, meta{len(frames[i].buf), len(f), len(f), time.Now(), 0})
+			frames[i].buf = append(frames[i].buf, f...)
+		}
+	}
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() { // one packet per iteration, through decode, flows and inspection
+		bt := frames[i/256%len(frames)]
+		m := bt.pkts[i%256]
+		w.packet(bt.buf[m.off:m.off+m.n], m)
+		if i++; i%256 == 0 {
+			w.msg = message{}
+		}
+	}
+}

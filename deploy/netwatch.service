@@ -1,0 +1,47 @@
+[Unit]
+Description=netwatch network monitor
+Documentation=https://github.com/ableinc/netwatch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/netwatch run --config /etc/netwatch/netwatch.yaml
+Restart=on-failure
+RestartSec=5
+
+DynamicUser=yes
+StateDirectory=netwatch
+StateDirectoryMode=0700
+UMask=0077
+
+# CAP_NET_RAW opens the capture socket and is dropped right after.
+# CAP_NET_ADMIN enables promiscuous mode and is kept only to read conntrack in
+# gateway mode.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_PACKET AF_NETLINK AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

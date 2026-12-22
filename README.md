@@ -1,0 +1,188 @@
+# netwatch
+
+See which devices are on your network, who they talk to, and how much and what
+kind of data they send. One static Linux binary with a web UI, a CLI and an
+embedded database. No libpcap, no agents, no cloud.
+
+> Only use netwatch on networks you own or are authorized to monitor. It stores
+> metadata, not content, unless you explicitly record a device. See
+> [SECURITY.md](SECURITY.md).
+
+## Install
+
+Needs Go 1.27.5 to build and Linux to run.
+
+```sh
+make build                                   # build/netwatch
+make release                                 # amd64 and arm64 binaries
+sudo install build/netwatch /usr/local/bin/
+```
+
+Try it first without privileges or real traffic: `make demo`.
+
+## Quick start
+
+```sh
+sudo netwatch run --iface eth0
+```
+
+Open the printed URL; it signs you in. As a service:
+
+```sh
+sudo install -Dm644 deploy/netwatch.yaml /etc/netwatch/netwatch.yaml     # set "interface"
+sudo install -m644 deploy/netwatch.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now netwatch
+sudo journalctl -u netwatch | grep 'Web UI'                              # sign-in link
+```
+
+The UI listens on 127.0.0.1:8080. From another machine, use
+`ssh -L 8080:127.0.0.1:8080 HOST`.
+
+## Modes: what you can and cannot see
+
+A switch only sends a machine its own traffic. **An ordinary PC sees itself plus
+broadcasts, no matter what software it runs.** To see other devices' traffic,
+netwatch must sit where that traffic passes.
+
+| | endpoint | gateway | mirror |
+|---|---|---|---|
+| Runs on | any Linux machine | your Linux router or bridge | a machine on a switch's mirror port |
+| Device list | devices that broadcast or talk to it | all that use the gateway | all on the mirrored ports |
+| Flows | this machine's | all LAN ↔ internet | everything mirrored |
+| LAN ↔ LAN traffic | own only | only if bridged or routed through it | yes, if those ports are mirrored |
+| Process names | yes, see below | no | no |
+
+### endpoint
+
+`netwatch run --iface eth0`. Processes of other users are only named with extra
+privileges: run as root, or add
+[`deploy/endpoint-processes.conf`](deploy/endpoint-processes.conf) to the unit after
+reading its warning. Processes are found by polling, so sockets that live for a few
+milliseconds can be missed. `make build-ebpf` adds a kernel tracepoint that catches
+short TCP connections (experimental; needs root or `CAP_BPF` and `CAP_PERFMON`).
+
+### gateway
+
+`netwatch run --iface br-lan --mode gateway`. **Pick the LAN-side interface**: there,
+devices still have their own addresses. On the WAN side they share one; netwatch
+then uses conntrack to recover the LAN address, but not the MAC, and not for
+inbound port forwards.
+
+* **OpenWrt** (arm64 or x86-64): copy the matching release binary over and run it on
+  `br-lan` with `--state-dir` on USB storage; the database wears out internal flash.
+  Hardware or software flow offloading bypasses capture, so turn it off or expect
+  low byte counts. MIPS and 32-bit ARM builds are not provided.
+* **pfSense/OPNsense** are FreeBSD and cannot run netwatch. Use a mirror port, or
+  their bridge SPAN port feature, with a separate Linux machine.
+
+### mirror
+
+1. On a managed switch, mirror the port leading to your router (both directions) to
+   a spare port. Vendors call this port mirroring, SPAN or monitoring.
+2. Connect a dedicated interface of the netwatch machine to that port, without an
+   IP address: `sudo ip link set eth1 up`.
+3. `netwatch run --iface eth1 --mode mirror`
+
+Private address ranges count as local. Set `local_nets` if yours differ, and always
+for public IPv6 (or let netwatch learn the prefix from router advertisements). If the
+mirror carries more than one routed subnet, devices behind the router show as `ip:…`
+only when `local_nets` and the interface's own address tell them apart.
+A mirror port drops packets when the mirrored links exceed its speed, and
+netwatch cannot see that loss.
+
+## CLI
+
+```sh
+netwatch devices [--online]
+netwatch flows --device NAME|IP|MAC [--since 1h] [--encrypted no] [--search TEXT]
+netwatch export --format csv [--what devices] [-o FILE]
+netwatch pcap --device X --duration 60s [-o FILE]    # full packets; asks the running netwatch
+netwatch run --read FILE.pcap [--once] [--state-dir DIR]
+netwatch config print
+netwatch version
+```
+
+All accept `--json`. `devices`, `flows` and `export` read the database directly and
+work while netwatch is stopped; new flows appear there within about 30 seconds.
+Use `sudo` when netwatch runs as a service.
+
+## Configuration
+
+Defaults < `/etc/netwatch/netwatch.yaml` (or `--config`) < `NETWATCH_*` variables <
+flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
+[`deploy/netwatch.yaml`](deploy/netwatch.yaml) and `netwatch config print`.
+
+* **Filter** (`--filter`): `arp ip ip6 tcp udp icmp icmp6`, `[src|dst] host|net|port`,
+  `ether host`, combined with `and or not ( )`. A subset of tcpdump's language.
+* **Active discovery** (`--active`): ARP requests to the interface's own subnet, at most
+  20 per second, every 10 minutes. Ping and TCP connects are separate opt-ins and only
+  go to devices already seen.
+* **GeoIP**: country and network names appear once you point `enrich.geoip_country` and
+  `enrich.geoip_asn` at MaxMind-format files. netwatch never downloads them.
+* **Metrics**: `--metrics` serves `/metrics`, with the token as bearer
+  token unless `web.metrics_no_auth` is set.
+* Alert rules can be changed in the UI and then override the file.
+
+## Limitations
+
+* Encrypted traffic shows endpoints, sizes and usually a server name. Encrypted
+  Client Hello hides the real name; DNS over HTTPS hides lookups.
+* Names marked "from DNS" are inferred and can be wrong on shared addresses.
+* Protocols are recognised by port plus a look at the first packets.
+* The sensitive-data check sees only the first 12 data packets of a connection, does
+  not reassemble them, and can raise false alarms (one in ten random 16-digit
+  numbers starting with 2, 4, 5 or 6 passes the card check).
+* Phones rotate randomized MACs and then appear as new devices.
+* Retransmit counts include reordering. Offloading merges packets, so
+  packet counts are below what was on the wire.
+* An address on the blocklist or a new country is reported about 5 seconds after contact.
+* Days in charts and rollups are UTC. Fragmented datagrams beyond the first fragment are
+  counted as separate flows without ports.
+* Wi-Fi monitor mode, pcapng files and non-Linux systems are not supported.
+
+## Verification status
+
+Development had no root and no real LAN, so:
+
+**Checked on fixtures and synthetic packets**: all parsers (with fuzzing), flow
+tracking, discovery, alerts, storage, the full pipeline on a generated capture that
+tcpdump also reads without complaint, the TPACKET_V3 block parser on synthetic
+blocks with offsets checked against kernel headers, conntrack parsing, probe pacing.
+
+**Checked against a real system**: process attribution of the test's own sockets,
+unprivileged capability dropping on all threads, web API and UI in headless Chrome
+(replayed data), systemd unit syntax.
+
+**Not verified**: live capture on any interface, promiscuous mode, the ring under
+load, real DHCP/mDNS/SSDP devices, live conntrack, sending ARP/ICMP probes, switching
+from root to another user, the systemd unit running, the eBPF program loading, the
+arm64 binary on hardware, GeoIP with a real database.
+
+`make build && sudo scripts/livetest.sh` tests live capture, process
+attribution, recording and privilege dropping between two temporary network
+namespaces, without touching your network.
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| `needs CAP_NET_RAW` | Run with sudo or through the unit, or `sudo setcap cap_net_raw,cap_net_admin+ep netwatch` |
+| Only this machine's flows | You are in endpoint mode or on a normal switch port; see the modes table |
+| "packets dropped" in the header | `kernel_drops`: raise `capture.blocks`. `queue_drops`: raise `capture.workers`, or use a filter |
+| "ring unavailable" in the log | The kernel lacks TPACKET_V3 or memory; capture works but is slower |
+| Flows show as inbound or have no device | `local_nets` does not match your addressing |
+| "host name not allowed" | Add the name to `web.allowed_hosts` |
+| Lost the token | It is in the `token` file of the state directory |
+| No process names | See the endpoint section |
+
+## Development
+
+```sh
+make test lint staticcheck vulcheck
+make fuzz FUZZTIME=1m
+make bench
+go test ./internal/engine -update    # regenerate the golden capture
+```
+
+[DESIGN.md](DESIGN.md) explains the architecture. MAC vendor data comes from the
+IEEE registration authority; refresh it with `make oui`.

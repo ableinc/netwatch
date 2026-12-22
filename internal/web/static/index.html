@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netwatch</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="#/devices">netwatch</a>
+  <nav aria-label="Main">
+    <a href="#/devices">Devices</a>
+    <a href="#/flows">Flows</a>
+    <a href="#/alerts">Alerts <span id="alert-count" class="count" hidden></span></a>
+    <a href="#/settings">Settings</a>
+  </nav>
+  <span id="health" role="status"></span>
+</header>
+<div id="capture-banner" class="banner" role="alert" hidden></div>
+<main id="main" tabindex="-1"></main>
+<dialog id="login">
+  <form method="dialog" id="login-form">
+    <h1>Sign in to netwatch</h1>
+    <label for="token">Access token</label>
+    <input id="token" type="password" autocomplete="current-password" required>
+    <p class="muted">The token is printed when netwatch starts and stored in the <code>token</code> file of its state directory.</p>
+    <p id="login-error" class="error" role="alert"></p>
+    <button class="primary">Sign in</button>
+  </form>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,34 @@
+# /etc/netwatch/netwatch.yaml - only "interface" is required.
+# "netwatch config print" lists every setting with its current value.
+
+interface: eth0
+
+# endpoint: this machine only, with process names
+# gateway:  this machine routes or bridges the LAN; use the LAN-side interface
+# mirror:   this machine is attached to a switch's mirror (SPAN) port
+mode: endpoint
+
+# Needed on a mirror port when your LAN uses other than private addresses, or to
+# include subnets behind another router.
+# local_nets: [192.168.1.0/24, "2001:db8:1::/64"]
+
+# discovery:
+#   active:
+#     enabled: true        # ARP requests to the local subnet every interval
+#     ping: false
+#     tcp_ports: []        # e.g. [22, 80, 443]; full connections, known devices only
+
+# enrich:
+#   geoip_country: /etc/netwatch/GeoLite2-Country.mmdb
+#   geoip_asn: /etc/netwatch/GeoLite2-ASN.mmdb
+
+# alerts:
+#   blocklist_files: [/etc/netwatch/blocklist.txt]   # one IP or CIDR per line
+#   resolvers: [192.168.1.1]                         # DNS servers devices should use
+
+# storage:
+#   flow_days: 7
+
+# web:
+#   listen: 127.0.0.1:8080
+#   metrics: false
