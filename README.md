@@ -8,6 +8,34 @@ embedded database. No libpcap, no agents, no cloud.
 > metadata, not content, unless you explicitly record a device. See
 > [SECURITY.md](SECURITY.md).
 
+![Device list with online status, addresses and types, above a chart of internet traffic](screenshots/devices.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**Device details**: bandwidth, top domains and destinations
+![Device page with details, bandwidth chart and rankings](screenshots/device.png)
+
+**Flows**
+![Flow table with client, server, protocol, protection and bytes](screenshots/flows.png)
+
+**Alerts**
+![Alert list showing a new device and an unencrypted password](screenshots/alerts.png)
+
+**Settings**
+![Alert rules and the effective configuration](screenshots/settings.png)
+
+**Dark mode**
+![Device page in dark mode](screenshots/dark.png)
+
+**Mobile**
+
+<img src="screenshots/mobile.png" alt="Device list on a phone-sized screen" width="300">
+
+</details>
+
+The screenshots show synthetic data from `make demo`.
+
 ## Install
 
 Needs Go 1.27.5 to build and Linux to run.
