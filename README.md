@@ -145,17 +145,29 @@ flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
 * **Active discovery** (`--active`): ARP requests to the interface's own subnet, at most
   20 per second, every 10 minutes. Ping and TCP connects are separate opt-ins and only
   go to devices already seen.
-* **GeoIP**: country and network names appear once you point `enrich.geoip_country` and
-  `enrich.geoip_asn` at MaxMind-format files. netwatch never downloads them.
+* **GeoIP**: countries and network operators (ASN) are built in and looked up locally. The
+  data is as old as your netwatch release; Settings and `netwatch version` show its date.
+  netwatch never downloads anything itself.
+  * To use your own or newer data, point `enrich.geoip_country` and `enrich.geoip_asn` at
+    MaxMind-format files. Each replaces its half of the built-in data. GeoLite2 files work,
+    and so does [Merged-IP](https://github.com/NetworkCats/Merged-IP-Data): give both
+    settings the same file. Check the licence of the data you choose.
+  * `enrich.geoip: false` turns lookups off and saves about 17 MB of memory.
+* **Alerts**: "contacts a new country" is on; each device gets an hour (`alerts.learning_period`)
+  to establish what is normal, again when the source of country data changes. "Contacts a new
+  network operator" is off by default because ordinary browsing triggers it constantly. Turn it
+  on in Settings, or with `alerts.disabled: []`.
 * **Metrics**: `--metrics` serves `/metrics`, with the token as bearer
   token unless `web.metrics_no_auth` is set.
-* Alert rules can be changed in the UI and then override the file.
+* Alert rules saved in the UI override the file and the defaults, also after an upgrade.
 
 ## Limitations
 
 * Encrypted traffic shows endpoints, sizes and usually a server name. Encrypted
   Client Hello hides the real name; DNS over HTTPS hides lookups.
 * Names marked "from DNS" are inferred and can be wrong on shared addresses.
+* Countries are estimates. Large networks serve one address from many countries, and VPNs show
+  the exit, not the destination.
 * Protocols are recognised by port plus a look at the first packets.
 * The sensitive-data check sees only the first 12 data packets of a connection, does
   not reassemble them, and can raise false alarms (one in ten random 16-digit
@@ -177,6 +189,9 @@ tracking, discovery, alerts, storage, the full pipeline on a generated capture t
 tcpdump also reads without complaint, the TPACKET_V3 block parser on synthetic
 blocks with offsets checked against kernel headers, conntrack parsing, probe pacing.
 
+**Checked with real data**: GeoIP lookups in the built-in table and in a Merged-IP file.
+GeoLite2 files were only imitated by a test database with the same layout.
+
 **Checked against a real system**: process attribution of the test's own sockets,
 unprivileged capability dropping on all threads, web API and UI in headless Chrome
 (replayed data), systemd unit syntax.
@@ -184,7 +199,7 @@ unprivileged capability dropping on all threads, web API and UI in headless Chro
 **Not verified**: live capture on any interface, promiscuous mode, the ring under
 load, real DHCP/mDNS/SSDP devices, live conntrack, sending ARP/ICMP probes, switching
 from root to another user, the systemd unit running, the eBPF program loading, the
-arm64 binary on hardware, GeoIP with a real database.
+arm64 binary on hardware.
 
 `make build && sudo scripts/livetest.sh` tests live capture, process
 attribution, recording and privilege dropping between two temporary network
@@ -212,5 +227,14 @@ make bench
 go test ./internal/engine -update    # regenerate the golden capture
 ```
 
-[DESIGN.md](DESIGN.md) explains the architecture. MAC vendor data comes from the
-IEEE registration authority; refresh it with `make oui`.
+[DESIGN.md](DESIGN.md) explains the architecture.
+
+### Bundled data
+
+| Data | Source | Licence | Refresh |
+|---|---|---|---|
+| MAC vendors | IEEE registration authority | public registry | `make oui` |
+| Countries, network operators | `user-country` and `origin-asn` from [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | [PDDL 1.0](https://opendatacommons.org/licenses/pddl/1-0/) (public domain) | `make geoip` |
+
+**Before each release**, run `make geoip`, then the tests, and commit the new table. It
+verifies the published checksums and adds about 3.5 MB to the repository each time.

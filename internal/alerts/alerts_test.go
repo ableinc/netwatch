@@ -80,6 +80,19 @@ func TestNewCountryLearnsQuietly(t *testing.T) {
 	}
 }
 
+func TestNewCountryDataLearnsAgain(t *testing.T) {
+	// A long-known device, but countries only became available now.
+	e := engine(func(o *Options) { o.CountriesSince = time.Time{} })
+	e.Start(t0)
+	if len(e.Flow(dev, out("NL", "1.2.3.4"), true, 0, t0.Add(time.Minute))) != 0 {
+		t.Error("alert while learning")
+	}
+	later := t0.Add(2 * time.Hour)
+	if len(e.Flow(dev, out("NL", "1.2.3.4"), true, 0, later)) != 0 || !has(e.Flow(dev, out("DE", "1.2.3.4"), true, 0, later), "new_country") {
+		t.Error("learned countries not used")
+	}
+}
+
 func TestUploadSpike(t *testing.T) {
 	e := engine(nil)
 	r := out("", "1.2.3.4")

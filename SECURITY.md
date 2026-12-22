@@ -12,6 +12,7 @@ page rather than a public issue.
 | Device MAC, IPs, hostnames, vendor, announced services, your labels | `netwatch.db` | until deleted |
 | Flows: addresses, ports, byte and packet counts, timings, protocol | `netwatch.db` | 7 days |
 | Names contacted: DNS answers, TLS/QUIC server name, HTTP `Host` | `netwatch.db` | 7 days in flows, 90 days in rankings |
+| Country and network operator of remote addresses | `netwatch.db` | 7 days in flows, 90 days in rankings; per-device lists used by alerts until deleted |
 | Bandwidth totals | `netwatch.db` | 7 days (minutes) to 2 years (days) |
 | Process and user names (endpoint mode) | `netwatch.db` | 7 days |
 | Access token | `token` | until deleted |
@@ -33,6 +34,8 @@ A recording starts only on an authenticated request naming one device, is limite
 in time (10 minutes) and size (100 MB), raises an alert and shows a banner in the UI.
 
 netwatch makes no outbound connections, apart from active discovery if you enable it.
+Countries and network operators are looked up in data built into the binary, so no address
+leaves the machine.
 
 ## Threat model
 

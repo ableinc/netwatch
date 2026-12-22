@@ -211,10 +211,12 @@ func prepare(ctx context.Context, c *config.Config, replay string, wg *sync.Wait
 	if p.opts.Blocklist, err = alerts.LoadBlocklist(c.Alerts.Blocklist); err != nil {
 		return nil, err
 	}
-	if p.opts.GeoIP, err = enrich.OpenGeoIP(c.Enrich.GeoIPCountry, c.Enrich.GeoIPASN); err != nil {
-		return nil, err
+	if c.Enrich.GeoIP {
+		if p.opts.GeoIP, err = enrich.OpenGeoIP(c.Enrich.GeoIPCountry, c.Enrich.GeoIPASN); err != nil {
+			return nil, err
+		}
+		p.closers = append(p.closers, p.opts.GeoIP.Close)
 	}
-	p.closers = append(p.closers, p.opts.GeoIP.Close)
 	var configured []netip.Prefix
 	for _, n := range c.LocalNets {
 		configured = append(configured, netip.MustParsePrefix(n).Masked()) // validated

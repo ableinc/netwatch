@@ -70,6 +70,7 @@ const (
 	liveScan       = 20000 // most recent flows per shard considered by LiveFlows
 	rulesKey       = "alert_rules"
 	startedKey     = "first_start"
+	countriesKey   = "country_data"
 )
 
 // Engine is the running monitor.
@@ -98,6 +99,12 @@ type Engine struct {
 	pending *store.Batch
 	now     time.Time
 	ticked  time.Time
+}
+
+// countryData is stored to notice when country data appears or changes source.
+type countryData struct {
+	Source string    `json:"source"`
+	Since  time.Time `json:"since"`
 }
 
 // New prepares an engine, restoring state from the store.
@@ -134,7 +141,14 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 	if _, err := o.Store.Setting(ctx, startedKey, &started); err != nil {
 		return nil, err
 	}
-	ao := alerts.Options{Rules: rules, Learning: c.Alerts.Learning, Started: started, Resolvers: o.Resolvers, Blocklist: o.Blocklist, Known: known}
+	var countries countryData
+	if _, err := o.Store.Setting(ctx, countriesKey, &countries); err != nil {
+		return nil, err
+	}
+	if countries.Source != o.GeoIP.CountrySource() {
+		countries.Since = time.Time{}
+	}
+	ao := alerts.Options{CountriesSince: countries.Since, Rules: rules, Learning: c.Alerts.Learning, Started: started, Resolvers: o.Resolvers, Blocklist: o.Blocklist, Known: known}
 	if len(c.Alerts.Resolvers) > 0 {
 		ao.Resolvers, ao.FixedResolvers = nil, true
 		for _, r := range c.Alerts.Resolvers {
@@ -422,7 +436,8 @@ func (e *Engine) writer() {
 			continue
 		}
 		if s := e.rules.Started(); !saved && !s.IsZero() {
-			saved = e.opts.Store.PutSetting(ctx, startedKey, s) == nil
+			saved = cmp.Or(e.opts.Store.PutSetting(ctx, startedKey, s),
+				e.opts.Store.PutSetting(ctx, countriesKey, countryData{e.opts.GeoIP.CountrySource(), e.rules.CountriesSince()})) == nil
 		}
 		if err := e.opts.Store.Write(ctx, b); err != nil {
 			e.stats.writeErrors.Add(1)
@@ -493,6 +508,9 @@ func (e *Engine) LiveFlows(filter flows.Filter, limit int) []flows.Record {
 	}
 	return out
 }
+
+// GeoSources describes the location data in use.
+func (e *Engine) GeoSources() map[string]enrich.GeoSource { return e.opts.GeoIP.Sources() }
 
 // Rules returns the active alert rules.
 func (e *Engine) Rules() alerts.Rules { return e.rules.Rules() }

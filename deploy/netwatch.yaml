@@ -19,10 +19,12 @@ mode: endpoint
 #     tcp_ports: []        # e.g. [22, 80, 443]; full connections, known devices only
 
 # enrich:
-#   geoip_country: /etc/netwatch/GeoLite2-Country.mmdb
-#   geoip_asn: /etc/netwatch/GeoLite2-ASN.mmdb
+#   geoip: true          # built-in countries and network operators
+#   geoip_country: /etc/netwatch/GeoLite2-Country.mmdb   # replaces the built-in countries
+#   geoip_asn: /etc/netwatch/GeoLite2-ASN.mmdb           # replaces the built-in operators
 
 # alerts:
+#   disabled: [new_asn]  # the default; a list here replaces it
 #   blocklist_files: [/etc/netwatch/blocklist.txt]   # one IP or CIDR per line
 #   resolvers: [192.168.1.1]                         # DNS servers devices should use
 

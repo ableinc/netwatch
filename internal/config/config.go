@@ -84,8 +84,9 @@ type Active struct {
 
 type Enrich struct {
 	DNSCache     int    `yaml:"dns_cache"`
-	GeoIPCountry string `yaml:"geoip_country"`
-	GeoIPASN     string `yaml:"geoip_asn"`
+	GeoIP        bool   `yaml:"geoip"`         // countries and network operators
+	GeoIPCountry string `yaml:"geoip_country"` // file replacing the built-in countries
+	GeoIPASN     string `yaml:"geoip_asn"`     // file replacing the built-in operators
 }
 
 type Alerts struct {
@@ -149,8 +150,8 @@ func Default() Config {
 		Flows:    Flows{Max: 65536, IdleTimeout: time.Minute, TCPIdle: 5 * time.Minute, ActiveTimeout: 30 * time.Second},
 		Discovery: Discovery{OfflineAfter: 5 * time.Minute, MaxDevices: 4096,
 			Active: Active{Interval: 10 * time.Minute, Rate: 20, MaxHosts: 1024}},
-		Enrich:    Enrich{DNSCache: 20000},
-		Alerts:    Alerts{Learning: time.Hour, Cooldown: time.Hour, Upload: Upload{MinBytes: 50e6, Factor: 5}},
+		Enrich:    Enrich{DNSCache: 20000, GeoIP: true},
+		Alerts:    Alerts{Learning: time.Hour, Cooldown: time.Hour, Disabled: []string{"new_asn"}, Upload: Upload{MinBytes: 50e6, Factor: 5}},
 		Storage:   Storage{FlowDays: 7, MinuteDays: 7, HourDays: 90, DayDays: 730, AlertDays: 90},
 		Web:       Web{Enabled: true, Listen: "127.0.0.1:8080"},
 		Pcap:      Pcap{Enabled: true, MaxDuration: 10 * time.Minute, MaxBytes: 100e6, KeepDays: 7},

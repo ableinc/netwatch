@@ -55,6 +55,8 @@ func TestReplayThenQuery(t *testing.T) {
 		{[]string{"flows", "--device", "anna-macbook", "--search", "video"}, "video.example.org"},
 		{[]string{"flows", "--device", "192.168.1.30", "--json"}, `"sensitive": "password"`},
 		{[]string{"export", "--format", "csv"}, "client_port"},
+		{[]string{"flows", "--search", "8.8.8.8", "--json"}, `"country": "US"`},
+		{[]string{"flows", "--search", "8.8.8.8", "--json"}, `"asn": 15169`},
 		{[]string{"export", "--what", "devices", "--format", "csv"}, "office-printer"},
 	} {
 		args := append(tt.args, "--state-dir", dir)

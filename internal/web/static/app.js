@@ -337,7 +337,7 @@ async function alertsView() {
 
 const ruleText = {
   new_device: 'A device joins the network for the first time', ip_change: 'A device changes address, or an address moves to another device',
-  new_country: 'A device contacts a new country (needs a GeoIP database)', new_asn: 'A device contacts a new network operator (needs an ASN database)',
+  new_country: 'A device contacts a new country', new_asn: 'A device contacts a new network operator (frequent during normal browsing)',
   upload_spike: 'A device uploads far more than usual', sensitive_plaintext: 'Passwords or card numbers appear in unencrypted traffic',
   unusual_resolver: 'A device uses a DNS server your network does not advertise', blocklist: 'A device exchanges traffic with an address on your blocklist',
   payload_capture: 'A payload capture is started',
@@ -345,7 +345,7 @@ const ruleText = {
 
 async function settingsView() {
   const view = state.view;
-  const { config, rules } = await api('settings');
+  const { config, rules, geoip } = await api('settings');
   if (view !== state.view) return;
   const boxes = Object.entries(ruleText).map(([k, t]) => [k, el('input', { type: 'checkbox', checked: !rules.disabled.includes(k) }), t]);
   const cooldown = el('input', { type: 'number', min: 0, max: 43200, value: rules.cooldown_seconds / 60 });
@@ -363,6 +363,9 @@ async function settingsView() {
     el('form', { class: 'panel', onsubmit: save }, el('h2', {}, 'Alert me when'), boxes.map(([, box, t]) => el('label', { class: 'check' }, box, t)),
       el('div', { class: 'grid' }, el('label', { class: 'field' }, 'Minutes before repeating the same alert', cooldown), el('label', { class: 'field' }, 'Upload spike: at least this many MB per minute', minMB), el('label', { class: 'field' }, 'Upload spike: at least this many times the usual rate', factor)),
       el('div', { class: 'row' }, el('button', { class: 'primary' }, 'Save'), msg)),
+    el('section', { class: 'panel' }, el('h2', {}, 'Location data'),
+      geoip.country ? [['Countries', geoip.country], ['Network operators', geoip.operator]].map(([t, g]) => el('p', {}, `${t}: ${g.source}, from ${g.date}`)) : el('p', {}, 'Turned off (enrich.geoip)'),
+      el('p', { class: 'muted' }, 'Looked up on this machine. The built-in data is updated with each netwatch release.')),
     el('section', { class: 'panel' }, el('h2', {}, 'Configuration'), el('p', { class: 'muted' }, 'Read-only. Change it in the config file, NETWATCH_* variables or flags, then restart.'), el('pre', { tabindex: 0 }, JSON.stringify(config, null, 2))),
     el('div', { class: 'row' }, el('button', { onclick: () => api('logout', { method: 'POST' }).then(showLogin) }, 'Sign out')));
   openStream();

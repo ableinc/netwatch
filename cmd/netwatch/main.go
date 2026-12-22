@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/ableinc/netwatch/internal/config"
+	"github.com/ableinc/netwatch/internal/geoip"
 )
 
 // version is set by the Makefile through -ldflags.
@@ -192,10 +193,11 @@ func cmdVersion(_ context.Context, args []string, out io.Writer) error {
 		Version  string `json:"version"`
 		Go       string `json:"go"`
 		Platform string `json:"platform"`
-	}{versionString(), runtime.Version(), runtime.GOOS + "/" + runtime.GOARCH}
+		GeoIP    string `json:"geoip_data"`
+	}{versionString(), runtime.Version(), runtime.GOOS + "/" + runtime.GOARCH, geoip.Date()}
 	if *asJSON {
 		return printJSON(out, v)
 	}
-	_, err := fmt.Fprintf(out, "netwatch %s (%s, %s)\n", v.Version, v.Go, v.Platform)
+	_, err := fmt.Fprintf(out, "netwatch %s (%s, %s, GeoIP data %s)\n", v.Version, v.Go, v.Platform, v.GeoIP)
 	return err
 }

@@ -142,6 +142,7 @@ func TestEndpoints(t *testing.T) {
 		{"POST", "/api/v1/alerts/x/ack", "", 400, ""},
 		{"POST", "/api/v1/alerts/12345/ack", "", 404, ""},
 		{"GET", "/api/v1/settings", "", 200, `"rules"`},
+		{"GET", "/api/v1/settings", "", 200, `"geoip"`},
 		{"PUT", "/api/v1/settings/alerts", `{"disabled":["new_device"],"cooldown_seconds":60,"upload_min_bytes_per_minute":1,"upload_factor":2}`, 200, "new_device"},
 		{"PUT", "/api/v1/settings/alerts", `{"disabled":["bogus"],"cooldown_seconds":60,"upload_min_bytes_per_minute":1,"upload_factor":2}`, 400, "bogus"},
 		{"POST", "/api/v1/captures", `{"device":"nope","seconds":5}`, 404, ""},

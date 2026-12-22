@@ -5,8 +5,9 @@ LDFLAGS   := -s -w -buildid= -X main.version=$(VERSION)
 GOBUILD   := CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '$(LDFLAGS)'
 FUZZTIME  ?= 30s
 OUI_BASE  := https://standards-oui.ieee.org
+GEO_BASE  := https://github.com/sapics/ip-location-db/releases/download
 
-.PHONY: all build build-ebpf test test-coverage lint staticcheck vulcheck fuzz bench release demo oui clean
+.PHONY: all build build-ebpf test test-coverage lint staticcheck vulcheck fuzz bench release demo oui geoip clean
 
 all: lint test build
 
@@ -49,7 +50,7 @@ fuzz:
 	done; rc=0; for p in $$pids; do wait $$p || rc=1; done; exit $$rc
 
 bench:
-	go test -run '^$$' -bench . -benchmem ./internal/decode ./internal/flows ./internal/engine
+	go test -run '^$$' -bench . -benchmem ./internal/decode ./internal/flows ./internal/engine ./internal/geoip
 
 release:
 	rm -rf $(BUILD_DIR)/release && mkdir -p $(BUILD_DIR)/release
@@ -67,6 +68,15 @@ oui:
 	mkdir -p $(BUILD_DIR)/oui
 	for f in oui/oui oui28/mam oui36/oui36; do curl -fsS -o $(BUILD_DIR)/oui/$$(basename $$f).csv $(OUI_BASE)/$$f.csv || exit 1; done
 	go run ./tools/ouigen -o internal/discovery/oui.tsv.gz $(BUILD_DIR)/oui/*.csv
+
+# Refreshes the embedded country and network operator table. Run before a release.
+geoip:
+	mkdir -p $(BUILD_DIR)/geoip
+	cd $(BUILD_DIR)/geoip && for f in user-country-ipv4 user-country-ipv6 origin-asn-ipv4 origin-asn-ipv6; do \
+	  curl -fsSLR -o $$f.csv $(GEO_BASE)/latest/$$f.csv && curl -fsSL $(GEO_BASE)/checksum/$$f.csv.sha256 | sha256sum -c - || exit 1; \
+	done
+	go run ./tools/geoipgen -country $(BUILD_DIR)/geoip/user-country-ipv4.csv,$(BUILD_DIR)/geoip/user-country-ipv6.csv \
+	  -asn $(BUILD_DIR)/geoip/origin-asn-ipv4.csv,$(BUILD_DIR)/geoip/origin-asn-ipv6.csv
 
 clean:
 	rm -rf $(BUILD_DIR) coverage.out

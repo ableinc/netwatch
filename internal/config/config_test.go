@@ -61,6 +61,9 @@ func TestDefaultsValidAndRoundTrip(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	if !c.Enrich.GeoIP || len(c.Alerts.Disabled) != 1 || c.Alerts.Disabled[0] != "new_asn" {
+		t.Errorf("GeoIP %v, disabled alerts %v", c.Enrich.GeoIP, c.Alerts.Disabled)
+	}
 	c.Web.Token = "super-secret-token-value"
 	b, err := c.YAML()
 	if err != nil || strings.Contains(string(b), "super-secret") {

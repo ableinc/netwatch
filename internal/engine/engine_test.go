@@ -23,6 +23,7 @@ import (
 	"github.com/ableinc/netwatch/internal/config"
 	"github.com/ableinc/netwatch/internal/decode"
 	"github.com/ableinc/netwatch/internal/discovery"
+	"github.com/ableinc/netwatch/internal/enrich"
 	"github.com/ableinc/netwatch/internal/flows"
 	"github.com/ableinc/netwatch/internal/store"
 	tp "github.com/ableinc/netwatch/internal/testpkt"
@@ -345,6 +346,29 @@ func BenchmarkPipeline(b *testing.B) {
 		w.packet(bt.buf[m.off:m.off+m.n], m)
 		if i++; i%256 == 0 {
 			w.msg = message{}
+		}
+	}
+}
+
+func TestCountryLearningRestartsWithNewSource(t *testing.T) {
+	g, err := enrich.OpenGeoIP("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := time.Unix(1700000000, 0)
+	for _, tt := range []struct {
+		stored string
+		keep   bool
+	}{{"built-in", true}, {"", false}, {"/old.mmdb", false}} {
+		src := &feed{}
+		e := newEngine(t, src, true, func(o *Options) {
+			o.GeoIP = g
+			if err := o.Store.PutSetting(t.Context(), countriesKey, countryData{tt.stored, since}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if got := e.rules.CountriesSince(); got.Equal(since) != tt.keep || !tt.keep && !got.IsZero() {
+			t.Errorf("stored source %q: since %v", tt.stored, got)
 		}
 	}
 }

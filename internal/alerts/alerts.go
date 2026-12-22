@@ -56,6 +56,9 @@ type Options struct {
 	FixedResolvers bool
 	Blocklist      *Blocklist
 	Known          []Learned
+	// CountriesSince is when the current country data was first used. Devices
+	// known before that get a new learning period. Zero means at Start.
+	CountriesSince time.Time
 }
 
 const (
@@ -65,13 +68,14 @@ const (
 	baselineAlpha = 0.1 // weight of the newest minute
 )
 
-// Engine evaluates the rules. Except for SetRules, Rules and Started it
-// must be used from a single goroutine.
+// Engine evaluates the rules. Except for SetRules, Rules, Started
+// and CountriesSince it must be used from a single goroutine.
 type Engine struct {
 	opts      Options
-	mu        sync.Mutex // guards rules and started
+	mu        sync.Mutex // guards rules, started and countries
 	rules     Rules
 	started   time.Time
+	countries time.Time // see Options.CountriesSince
 	resolvers map[netip.Addr]bool
 	cooldown  map[string]time.Time
 	known     map[string]map[string]bool
@@ -88,7 +92,7 @@ type upload struct {
 
 // New returns an engine.
 func New(o Options) *Engine {
-	e := &Engine{opts: o, rules: o.Rules, started: o.Started, resolvers: map[netip.Addr]bool{}, cooldown: map[string]time.Time{},
+	e := &Engine{opts: o, rules: o.Rules, started: o.Started, countries: o.CountriesSince, resolvers: map[netip.Addr]bool{}, cooldown: map[string]time.Time{},
 		known: map[string]map[string]bool{}, uploads: map[string]*upload{}}
 	for _, r := range o.Resolvers {
 		e.resolvers[r] = true
@@ -179,6 +183,9 @@ func (e *Engine) Start(now time.Time) {
 	if e.started.IsZero() {
 		e.started = now
 	}
+	if e.countries.IsZero() {
+		e.countries = now
+	}
 }
 
 // Started returns when monitoring began.
@@ -186,6 +193,13 @@ func (e *Engine) Started() time.Time {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.started
+}
+
+// CountriesSince returns when the current country data was first used.
+func (e *Engine) CountriesSince() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.countries
 }
 
 // Change evaluates an inventory change.
@@ -261,7 +275,7 @@ func (e *Engine) Flow(dev discovery.Device, r *flows.Record, first bool, sent ui
 		out = e.raise(out, remote.String(), a)
 	}
 	learning := now.Sub(dev.FirstSeen) < e.opts.Learning
-	if r.Country != "" && e.remember(dev.ID, "country", r.Country) && !learning {
+	if r.Country != "" && e.remember(dev.ID, "country", r.Country) && !learning && now.Sub(e.CountriesSince()) >= e.opts.Learning {
 		a := base
 		a.Kind, a.Severity = "new_country", Warning
 		a.Title, a.Detail = fmt.Sprintf("%s contacted a new country: %s", name, r.Country), peer

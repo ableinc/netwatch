@@ -52,6 +52,7 @@ database closes. Each stage ends because its input closed.
 | `internal/decode` | Link/IP/TCP/UDP decoding; DNS, DHCP, TLS, QUIC, SSDP, NBNS parsers |
 | `internal/flows` | Flow table: state, timeouts, LRU eviction |
 | `internal/enrich` | DNS correlation, protocol classification, SNI, GeoIP, plaintext checks |
+| `internal/geoip` | Embedded country and operator table: format, reader, writer |
 | `internal/discovery` | Device registry, passive extraction, OUI table, optional active probes |
 | `internal/alerts` | Rules, cooldowns, upload baseline |
 | `internal/procattr` | sock_diag + /proc attribution, optional eBPF (`-tags ebpf`) |
@@ -62,7 +63,7 @@ database closes. Each stage ends because its input closed.
 | `internal/privs` | Capability and user dropping |
 | `internal/nl` | Minimal netlink client |
 | `internal/testpkt` | Synthetic packet builder used by tests |
-| `tools/` | OUI table generator, demo capture generator |
+| `tools/` | OUI and GeoIP table generators, demo capture generator |
 
 ## Data model
 
@@ -96,6 +97,13 @@ transaction and recorded in `schema_migrations`.
 * **IP → domain mapping is a heuristic.** CDNs share addresses. SNI and Host win
   over DNS correlation, and the source of each name is kept. ECH hides the real
   SNI, and encrypted DNS removes the DNS signal.
+* **Own GeoIP table built from public-domain data.** GeoLite2 and databases merged from
+  it carry terms, such as destroying old copies within 30 days, that do not fit data
+  embedded in released binaries. We embed only country and operator as sorted ranges:
+  3.5 MB compressed, about 17 MB in memory, against 98 MB for the merged database we
+  evaluated. IPv6 is resolved per /64. Users can still supply MMDB files.
+* **Country alerts relearn when the data source changes.** Otherwise every country a
+  long-known device already uses would raise an alert after an upgrade.
 * **Only the first packets of a flow are inspected.** Cheaper and more private;
   the price is that patterns later in a connection are missed.
 * **Large frames.** With GRO/GSO the kernel hands us merged segments, so packet

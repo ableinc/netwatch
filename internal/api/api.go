@@ -298,7 +298,7 @@ func (s *Server) ackAlert(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
 	m, err := s.engine.Config().Map()
-	s.reply(w, map[string]any{"config": m, "rules": s.engine.Rules()}, err)
+	s.reply(w, map[string]any{"config": m, "rules": s.engine.Rules(), "geoip": s.engine.GeoSources()}, err)
 }
 
 func (s *Server) setRules(w http.ResponseWriter, r *http.Request) {
