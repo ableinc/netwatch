@@ -56,8 +56,8 @@ type pcapFrame struct {
 
 type running struct {
 	info    Capture
-	mac     decode.MAC
-	ip      netip.Addr
+	ip      netip.Addr // for devices known by address only
+	belongs func(device string, p *decode.Packet) bool
 	ch      chan pcapFrame
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -72,7 +72,7 @@ func (r *running) offer(p *decode.Packet, data []byte) {
 		if p.Src != r.ip && p.Dst != r.ip {
 			return
 		}
-	} else if p.SrcMAC != r.mac && p.DstMAC != r.mac {
+	} else if !r.belongs(r.info.Device, p) {
 		return
 	}
 	select {
@@ -95,6 +95,7 @@ type captureManager struct {
 	link    decode.LinkType
 	snaplen func(full bool)
 	log     *slog.Logger
+	belongs func(device string, p *decode.Packet) bool
 
 	active atomic.Pointer[[]*running]
 	mu     sync.Mutex
@@ -102,7 +103,7 @@ type captureManager struct {
 	closed bool
 }
 
-var captureName = regexp.MustCompile(`^(\d{8}T\d{6}\.\d{3})_([0-9a-z.-]+)\.pcap$`)
+var captureName = regexp.MustCompile(`^(\d{8}T\d{6}\.\d{3})_([0-9a-z.@-]+)\.pcap$`)
 
 func (m *captureManager) running() []*running {
 	if p := m.active.Load(); p != nil {
@@ -118,19 +119,13 @@ func (m *captureManager) start(device string, d time.Duration) (Capture, error) 
 	if d < time.Second || d > m.cfg.MaxDuration {
 		return Capture{}, fmt.Errorf("%w: must be between 1s and %s", ErrPcapDuration, m.cfg.MaxDuration)
 	}
-	r := &running{ch: make(chan pcapFrame, 1024), done: make(chan struct{})}
+	r := &running{belongs: m.belongs, ch: make(chan pcapFrame, 1024), done: make(chan struct{})}
 	if ip, ok := strings.CutPrefix(device, "ip:"); ok {
 		a, err := netip.ParseAddr(ip)
 		if err != nil {
 			return Capture{}, err
 		}
 		r.ip = a
-	} else {
-		mac, err := decode.ParseMAC(device)
-		if err != nil {
-			return Capture{}, err
-		}
-		r.mac = mac
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

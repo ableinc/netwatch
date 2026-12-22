@@ -65,6 +65,18 @@ func TestNewDevice(t *testing.T) {
 	}
 }
 
+func TestAddressChangesDuringInitialInventory(t *testing.T) {
+	ip := netip.MustParseAddr("192.168.1.99")
+	extra := discovery.Change{Kind: discovery.ChangeAddr, Time: t0, Device: dev, IP: ip}
+	moved := discovery.Change{Kind: discovery.ChangeMoved, Time: t0, Device: dev, IP: ip, Other: "d2"}
+	if e := engine(func(o *Options) { o.Started = t0.Add(-3 * time.Second) }); len(e.Change(extra)) != 0 || !has(e.Change(moved), "ip_change") {
+		t.Error("want only the takeover reported while taking inventory")
+	}
+	if !has(engine(nil).Change(extra), "ip_change") {
+		t.Error("no alert after the inventory")
+	}
+}
+
 func TestNewCountryLearnsQuietly(t *testing.T) {
 	e := engine(func(o *Options) { o.Known = []Learned{{"d1", "country", "NL"}} })
 	young := dev
@@ -150,5 +162,36 @@ func TestResolverSensitiveBlocklist(t *testing.T) {
 	}
 	if _, err := LoadBlocklist([]string{p}); err == nil {
 		t.Error("bad blocklist accepted")
+	}
+}
+
+func TestInheritKeepsWhatIsNormal(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	e := engine(nil)
+	e.Start(now.Add(-48 * time.Hour))
+	old := discovery.Device{ID: "relay", FirstSeen: now.Add(-48 * time.Hour)}
+	r := out("DE", "198.51.100.1")
+	r.ClientDevice = old.ID
+	e.Flow(old, r, true, 0, now)
+	for _, to := range []string{"behind", "real"} {
+		from := map[string]string{"behind": "relay", "real": "behind"}[to]
+		e.Inherit(from, to, to == "real")
+		d := discovery.Device{ID: to, FirstSeen: old.FirstSeen}
+		r.ClientDevice = to
+		if as := e.Flow(d, r, true, 0, now); has(as, "new_country") {
+			t.Errorf("%s: a known country raised %+v", to, as)
+		}
+	}
+	if len(e.known["relay"]) == 0 || len(e.known["behind"]) != 0 {
+		t.Error("only a merged device should be forgotten")
+	}
+	as := e.Change(discovery.Change{Kind: discovery.ChangeNew, Time: now, Device: discovery.Device{ID: "x"}, Relay: "ext"})
+	if len(as) != 1 || as[0].Detail != "Connected through ext." {
+		t.Errorf("new device behind a relay: %+v", as)
+	}
+	for _, k := range []string{discovery.ChangeSplit, discovery.ChangeMerged} {
+		if as := e.Change(discovery.Change{Kind: k, Time: now, Device: old}); len(as) != 0 {
+			t.Errorf("%s raised %+v", k, as)
+		}
 	}
 }

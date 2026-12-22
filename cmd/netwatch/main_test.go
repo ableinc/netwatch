@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -40,12 +41,12 @@ func TestReplayThenQuery(t *testing.T) {
 	dir := t.TempDir()
 	out, err := run(t, "run", "--read", fixture, "--once", "--state-dir", dir, "--json")
 	skipCgo(t, err)
-	if err != nil || !strings.Contains(out, `"packets": 67`) {
+	if err != nil || !strings.Contains(out, `"packets": 130`) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	out, err = run(t, "devices", "--state-dir", dir, "--json")
 	var ds []discovery.Device
-	if err != nil || json.Unmarshal([]byte(out), &ds) != nil || len(ds) != 6 {
+	if err != nil || json.Unmarshal([]byte(out), &ds) != nil || len(ds) != 9 {
 		t.Errorf("devices: %v\n%s", err, out)
 	}
 	for _, tt := range []struct {
@@ -66,6 +67,13 @@ func TestReplayThenQuery(t *testing.T) {
 		if out, err := run(t, args...); err != nil || !strings.Contains(out, tt.want) {
 			t.Errorf("%v: %v\n%s", tt.args, err, out)
 		}
+	}
+	out, err = run(t, "devices", "--state-dir", dir)
+	if err != nil || !strings.Contains(out, "BEHIND") || !regexp.MustCompile(`(?m)kids-ipad.* ext$`).MatchString(out) {
+		t.Errorf("devices behind an extender: %v\n%s", err, out)
+	}
+	if out, err = run(t, "flows", "--device", "192.168.1.60", "--since", "200000h", "--state-dir", dir); err != nil || strings.Contains(out, "tv.example.com") {
+		t.Errorf("the extender is credited with the TV's traffic: %v\n%s", err, out)
 	}
 	if _, err := run(t, "flows", "--device", "nobody", "--state-dir", dir); err == nil {
 		t.Error("unknown device accepted")

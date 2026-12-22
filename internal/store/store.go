@@ -188,11 +188,21 @@ type Batch struct {
 	Dests   map[DestKey][2]time.Time // first and last contact
 	Alerts  []alerts.Alert           // IDs are filled in
 	Learned []alerts.Learned
+	Moves   []Move // applied last
+}
+
+// Move credits history to another device. With a valid IP only the flows of
+// that address move; totals are not kept per address. Otherwise From is gone
+// and To takes over everything.
+type Move struct {
+	From, To string
+	IP       netip.Addr
+	Since    time.Time
 }
 
 // Empty reports whether there is nothing to write.
 func (b *Batch) Empty() bool {
-	return len(b.Devices)+len(b.Flows)+len(b.Rollups)+len(b.Tops)+len(b.Dests)+len(b.Alerts)+len(b.Learned) == 0
+	return len(b.Devices)+len(b.Flows)+len(b.Rollups)+len(b.Tops)+len(b.Dests)+len(b.Alerts)+len(b.Learned)+len(b.Moves) == 0
 }
 
 const flowCols = `id, start, last, client_dev, server_dev, client, server, client_port, server_port, transport, direction, app, domain, domain_src,
@@ -309,7 +319,52 @@ func (s *Store) Write(ctx context.Context, b *Batch) (err error) {
 	}); err != nil {
 		return err
 	}
+	for _, m := range b.Moves {
+		if err = m.apply(ctx, tx); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+func (m Move) apply(ctx context.Context, tx *sql.Tx) error {
+	type stmt struct {
+		q    string
+		args []any
+	}
+	var todo []stmt
+	if m.IP.IsValid() {
+		ip, since := m.IP.String(), m.Since.UnixMilli()
+		todo = []stmt{
+			{`UPDATE flows SET client_dev=? WHERE client_dev=? AND last>=? AND client=? AND nat_client=''`, []any{m.To, m.From, since, ip}},
+			{`UPDATE flows SET server_dev=? WHERE server_dev=? AND last>=? AND server=?`, []any{m.To, m.From, since, ip}},
+		}
+	} else {
+		both := []any{m.To, m.From}
+		todo = []stmt{
+			{`UPDATE flows SET client_dev=? WHERE client_dev=?`, both},
+			{`UPDATE flows SET server_dev=? WHERE server_dev=?`, both},
+			{`UPDATE alerts SET device=? WHERE device=?`, both},
+			// WHERE also keeps SQLite from reading ON CONFLICT as a join condition.
+			{`INSERT INTO rollups SELECT ?, gran, ts, bytes_in, bytes_out, pkts_in, pkts_out, flows FROM rollups WHERE device=? ON CONFLICT DO UPDATE SET
+				bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out, pkts_in=pkts_in+excluded.pkts_in, pkts_out=pkts_out+excluded.pkts_out, flows=flows+excluded.flows`, both},
+			{`INSERT INTO tops SELECT ?, kind, hour, key, bytes_in, bytes_out, flows FROM tops WHERE device=? ON CONFLICT DO UPDATE SET
+				bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out, flows=flows+excluded.flows`, both},
+			{`INSERT INTO destinations SELECT ?, dest, first_seen, last_seen FROM destinations WHERE device=? ON CONFLICT DO UPDATE SET
+				first_seen=min(first_seen, excluded.first_seen), last_seen=max(last_seen, excluded.last_seen)`, both},
+			{`INSERT OR IGNORE INTO learned SELECT ?, kind, key FROM learned WHERE device=?`, both},
+		}
+		for _, t := range []string{"rollups", "tops", "destinations", "learned"} {
+			todo = append(todo, stmt{"DELETE FROM " + t + " WHERE device=?", []any{m.From}})
+		}
+		todo = append(todo, stmt{"DELETE FROM devices WHERE id=?", []any{m.From}})
+	}
+	for _, s := range todo {
+		if _, err := tx.ExecContext(ctx, s.q, s.args...); err != nil {
+			return fmt.Errorf("crediting %s to %s: %w", m.From, m.To, err)
+		}
+	}
+	return nil
 }
 
 // query runs q and calls scan for each row.

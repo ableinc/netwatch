@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -50,7 +52,7 @@ func findDevice(ds []discovery.Device, q string) (*discovery.Device, error) {
 		if strings.EqualFold(d.ID, q) {
 			return d, nil
 		}
-		match := q != "" && (strings.EqualFold(d.Label, q) || strings.EqualFold(d.Hostname, q))
+		match := q != "" && (slices.Contains(d.Former, strings.ToLower(q)) || strings.EqualFold(d.Label, q) || strings.EqualFold(d.Hostname, q))
 		for _, a := range d.Addrs {
 			match = match || a.IP == ip
 		}
@@ -64,7 +66,7 @@ func findDevice(ds []discovery.Device, q string) (*discovery.Device, error) {
 	case 1:
 		return found[0], nil
 	}
-	return nil, fmt.Errorf("%q matches %d devices; use the MAC address", q, len(found))
+	return nil, fmt.Errorf("%q matches %d devices; use the ID shown by netwatch devices", q, len(found))
 }
 
 func cmdDevices(ctx context.Context, args []string, out io.Writer) error {
@@ -93,7 +95,19 @@ func cmdDevices(ctx context.Context, args []string, out io.Writer) error {
 		return printJSON(out, ds)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "STATUS\tNAME\tID\tADDRESS\tVENDOR\tTYPE\tLAST SEEN")
+	names := map[string]string{} // of all devices, as a relay may be offline
+	behind := false
+	for i := range all {
+		names[all[i].ID] = cmp.Or(all[i].Label, all[i].Hostname)
+	}
+	for i := range ds {
+		behind = behind || ds[i].Via != ""
+	}
+	head := "STATUS\tNAME\tID\tADDRESS\tVENDOR\tTYPE\tLAST SEEN"
+	if behind {
+		head += "\tBEHIND"
+	}
+	fmt.Fprintln(w, head)
 	for i := range ds {
 		d := &ds[i]
 		status, addr := "offline", ""
@@ -107,11 +121,11 @@ func cmdDevices(ctx context.Context, args []string, out io.Writer) error {
 		if d.RandomMAC {
 			vendor = "(randomized MAC)"
 		}
-		name := d.Label
-		if name == "" {
-			name = d.Hostname
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s", status, names[d.ID], d.ID, addr, vendor, d.Type, d.LastSeen.Local().Format("2006-01-02 15:04"))
+		if d.Via != "" {
+			fmt.Fprint(w, "\t"+cmp.Or(names[d.Via], d.Via))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", status, name, d.ID, addr, vendor, d.Type, d.LastSeen.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintln(w)
 	}
 	return w.Flush()
 }

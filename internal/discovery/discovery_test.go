@@ -185,3 +185,32 @@ func TestNets(t *testing.T) {
 		t.Error("configured networks")
 	}
 }
+
+func TestLiveNetworkOddities(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	for _, tt := range []struct {
+		name           string
+		s              Sighting
+		hostname, kind string
+		services       int
+	}{
+		{"WebRTC name", Sighting{Source: "mdns", Name: "5d292964-e621-4b65-b2f7-9ac1422e2234"}, "", "", 0},
+		{"PC with an AirPlay receiver", Sighting{Source: "mdns", Name: "desk", Model: "ShairportSync", Services: []string{"_services._dns-sd._udp", "_airplay._tcp", "_raop._tcp"}}, "desk", "computer", 2},
+		{"extender", Sighting{Source: "mdns", IP: netip.MustParseAddr("192.168.1.60"), Name: "ext", Services: []string{"_mywifiext._tcp"}}, "ext", "Wi-Fi extender", 1},
+	} {
+		r := NewRegistry(5*time.Minute, 10)
+		tt.s.Time, tt.s.MAC = now, decode.MAC{2, 0, 0, 0, 0, 1}
+		r.Observe(tt.s)
+		d := r.List()[0]
+		if d.Hostname != tt.hostname || d.Type != tt.kind || len(d.Hints.Services) != tt.services {
+			t.Errorf("%s: %q %q %v", tt.name, d.Hostname, d.Type, d.Hints.Services)
+		}
+		// Databases written by older versions hold the unfiltered data.
+		old := Device{ID: "x", Names: []Name{{Name: tt.s.Name, Source: tt.s.Source}}, Hostname: tt.s.Name}
+		r2 := NewRegistry(5*time.Minute, 10)
+		r2.Load([]Device{old})
+		if got, _ := r2.Get("x"); got.Hostname != tt.hostname {
+			t.Errorf("%s: loaded as %q", tt.name, got.Hostname)
+		}
+	}
+}

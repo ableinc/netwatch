@@ -153,9 +153,13 @@ function table(headers, rows, empty) {
 // ---- Views ----
 
 const sort = { key: 'online', desc: true };
-const ipKey = (d) => (d.addresses[0] ? d.addresses[0].ip : '~');
+const isV6 = (a) => a.ip.includes(':');
+const addresses = (d) => [...d.addresses].sort((a, b) => isV6(a) - isV6(b)); // IPv4 first
+const ipKey = (d) => (d.addresses.length ? addresses(d)[0].ip : '~');
 const deviceSorts = {
-  online: (a, b) => a.online - b.online || new Date(a.last_seen) - new Date(b.last_seen),
+  // Online devices keep their order: rows must not move while someone clicks.
+  online: (a, b) => a.online - b.online || (a.online ? 0 : new Date(a.last_seen) - new Date(b.last_seen)),
+  vendor: (a, b) => (a.vendor || '~').localeCompare(b.vendor || '~'),
   name: (a, b) => deviceName(a.id).localeCompare(deviceName(b.id)),
   ip: (a, b) => ipKey(a).localeCompare(ipKey(b), undefined, { numeric: true }),
   type: (a, b) => (a.type || '~').localeCompare(b.type || '~'),
@@ -178,16 +182,17 @@ function devicesView() {
     summary.textContent = `${all.filter((d) => d.online).length} online of ${all.length} known`;
     const q = search.value.toLowerCase();
     const list = all.filter((d) => !q || [d.id, d.label, d.hostname, d.vendor, d.type, ...d.addresses.map((a) => a.ip)].some((s) => s && s.toLowerCase().includes(q)));
-    list.sort((a, b) => (sort.desc ? -1 : 1) * deviceSorts[sort.key](a, b) || a.id.localeCompare(b.id));
+    list.sort((a, b) => (sort.desc ? -1 : 1) * deviceSorts[sort.key](a, b) || deviceSorts.name(a, b) || a.id.localeCompare(b.id));
     const focusables = () => [...body.querySelectorAll('a, button')];
     const focused = focusables().indexOf(document.activeElement);
-    body.replaceChildren(table([head('online', 'Status'), head('name', 'Device'), head('ip', 'Addresses'), head('type', 'Type'), head('first', 'First seen')],
+    body.replaceChildren(table([head('online', 'Status'), head('name', 'Device'), head('vendor', 'Vendor'), head('ip', 'Addresses'), head('type', 'Type'), head('first', 'First seen')],
       list.map((d) => el('tr', { class: 'link', onclick: (e) => { if (!e.target.closest('a')) location.hash = '#/device/' + encodeURIComponent(d.id); } },
-        el('td', {}, el('span', { class: 'dot' + (d.online ? ' on' : '') }), d.online ? 'Online' : 'Offline', !d.online && el('span', { class: 'sub' }, ago(d.last_seen))),
+        el('td', { class: 'nowrap' }, el('span', { class: 'dot' + (d.online ? ' on' : '') }), d.online ? 'Online' : 'Offline', !d.online && el('span', { class: 'sub' }, ago(d.last_seen))),
         el('td', { class: 'break' }, deviceLink(d.id), d.self && el('span', { class: 'tag' }, 'this host'), !d.known && el('span', { class: 'tag warning' }, 'unreviewed'),
-          el('span', { class: 'sub' }, d.id + (d.random_mac ? ' · randomized' : '') + (d.vendor ? ' · ' + d.vendor : ''))),
-        el('td', {}, d.addresses.slice(0, 2).map((a) => el('div', {}, a.ip)), d.addresses.length > 2 && el('span', { class: 'sub' }, `+${d.addresses.length - 2} more`)),
-        el('td', {}, d.type || '–'), el('td', {}, dateTime(d.first_seen)))),
+          el('span', { class: 'sub' }, d.mac || !d.via ? d.id + (d.random_mac ? ' · randomized' : '') : '', d.mac && d.via && ' · ', d.via && ['behind ', deviceLink(d.via)])),
+        el('td', { class: 'break' }, d.vendor || '–'),
+        el('td', {}, addresses(d).slice(0, 2).map((a) => el('div', {}, a.ip)), d.addresses.length > 2 && el('span', { class: 'sub' }, `+${d.addresses.length - 2} more`)),
+        el('td', {}, d.type || '–'), el('td', { class: 'nowrap' }, dateTime(d.first_seen)))),
       q ? 'No device matches the filter.' : 'No devices seen yet. They appear as soon as they send traffic.'));
     if (focused >= 0) focusables()[focused]?.focus({ preventScroll: true }); // keep keyboard users in place
   };
@@ -200,7 +205,9 @@ async function deviceView(id) {
   const view = state.view;
   setDevices(await api('devices'));
   if (view !== state.view) return;
-  const d = state.devices.get(id);
+  // The entry may since have been merged into the one with the device's MAC.
+  const d = state.devices.get(id) || [...state.devices.values()].find((x) => (x.former_ids || []).includes(id));
+  if (d && d.id !== id) { location.replace('#/device/' + encodeURIComponent(d.id)); return; }
   if (!d) { main.replaceChildren(el('h1', {}, 'Unknown device'), el('p', {}, el('a', { href: '#/devices' }, 'Back to all devices'))); return; }
   const path = 'devices/' + encodeURIComponent(id);
 
@@ -218,8 +225,9 @@ async function deviceView(id) {
       saved.textContent = 'Saved';
     } catch (err) { saved.textContent = err.message; }
   };
-  const info = [['Address', d.id + (d.random_mac ? ' (randomized)' : '')], ['Vendor', d.vendor || 'unknown'], ['Type', d.type || 'unknown'],
-    ['IP addresses', d.addresses.map((a) => a.ip).join(', ') || 'none'], ['Names', d.names.map((n) => `${n.name} (${n.source})`).join(', ') || 'none'],
+  const behind = [...state.devices.values()].filter((x) => x.via === d.id).sort((a, b) => deviceName(a.id).localeCompare(deviceName(b.id)));
+  const info = [['MAC address', d.mac ? d.mac + (d.random_mac ? ' (randomized)' : '') : 'unknown'], ['Behind', d.via && deviceLink(d.via)], ['Vendor', d.vendor || 'unknown'], ['Type', d.type || 'unknown'],
+    ['IP addresses', addresses(d).map((a) => a.ip).join(', ') || 'none'], ['Names', d.names.map((n) => `${n.name} (${n.source})`).join(', ') || 'none'],
     ['Model', d.hints.model], ['Services', (d.hints.services || []).join(', ')], ['DHCP vendor class', d.hints.vendor_class],
     ['First seen', dateTime(d.first_seen)], ['Last seen', dateTime(d.last_seen)]].filter(([, v]) => v);
 
@@ -232,6 +240,11 @@ async function deviceView(id) {
       el('section', { class: 'panel' }, el('h2', {}, 'Details'), el('dl', {}, info.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))),
       el('form', { class: 'panel', onsubmit: save }, el('h2', {}, 'Your notes'), el('label', { class: 'field' }, 'Label', label), el('label', { class: 'field' }, 'Notes', notes),
         el('label', { class: 'check' }, known, 'I recognize this device'), el('div', { class: 'row' }, el('button', { class: 'primary' }, 'Save'), saved))),
+    (behind.length > 0 || d.relay_since) ? el('section', { class: 'panel' }, el('h2', {}, 'Devices behind this one'),
+      el('p', { class: 'muted' }, 'This device passes on traffic for others under its own MAC address. They are listed as devices of their own, and their traffic is not counted here'
+        + (d.relay_since ? `, except in totals from before ${dateTime(d.relay_since)}.` : '.')),
+      table(['Status', 'Name', 'Type', 'IP addresses'], behind.map((x) => el('tr', {}, el('td', { class: 'nowrap' }, x.online ? 'Online' : 'Offline'), el('td', { class: 'break' }, deviceLink(x.id)),
+        el('td', {}, x.type || '–'), el('td', {}, addresses(x).slice(0, 2).map((a) => el('div', {}, a.ip))))), 'None seen yet.')) : '',
     chart, tops,
     el('section', { class: 'panel' }, el('h2', {}, 'Live flows'), flowBox),
     el('section', { class: 'panel' }, el('h2', {}, 'Payload capture'), captures));
@@ -257,7 +270,7 @@ function ranking(title, items) {
 }
 
 async function captureControls(box, d) {
-  const list = (await api('captures').catch(() => [])).filter((c) => c.device === d.id);
+  const list = (await api('captures').catch(() => [])).filter((c) => c.device === d.id || (d.former_ids || []).includes(c.device));
   const secs = el('select', { 'aria-label': 'Duration' }, [[30, '30 seconds'], [60, '1 minute'], [300, '5 minutes'], [600, '10 minutes']].map(([v, t]) => el('option', { value: v }, t)));
   const consent = el('input', { type: 'checkbox', onchange: () => { start.disabled = !consent.checked; } });
   const msg = el('p', { class: 'error', role: 'alert' });
@@ -275,11 +288,15 @@ async function captureControls(box, d) {
 function flowTable(list, self) {
   const enc = { yes: 'encrypted', no: 'plaintext', unknown: 'unknown' };
   const dev = (id, ip, port) => [id && id !== self ? deviceLink(id) : id ? deviceName(id) : endpoint(ip, port), id && el('span', { class: 'sub' }, endpoint(ip, port))];
+  // Processes are only known on this host, which may be either end.
+  const isSelf = (id) => Boolean(id && state.devices.get(id)?.self);
+  const served = (f) => isSelf(f.server_device) && !isSelf(f.client_device);
+  const proc = (f) => f.process && el('span', { class: 'sub' }, `${f.process} (${f.pid})${f.user ? ' · ' + f.user : ''}`);
   return table(['Last active', 'Client', 'Server', 'Protocol', 'Protection', { name: 'Sent', num: 1 }, { name: 'Received', num: 1 }], list.map((f) => el('tr', {},
     el('td', {}, time(f.last), f.state && el('span', { class: 'sub' }, f.state.replace('_', ' '))),
-    el('td', { class: 'break' }, dev(f.client_device, f.client, f.client_port), f.process && el('span', { class: 'sub' }, `${f.process} (${f.pid})${f.user ? ' · ' + f.user : ''}`)),
+    el('td', { class: 'break' }, dev(f.client_device, f.client, f.client_port), !served(f) && proc(f)),
     el('td', { class: 'break' }, f.domain ? [f.domain, el('span', { class: 'sub' }, endpoint(f.server, f.server_port) + (f.domain_source === 'dns' ? ' · name from DNS' : ''))] : dev(f.server_device, f.server, f.server_port),
-      (f.country || f.as_org) && el('span', { class: 'sub' }, [f.country, f.as_org].filter(Boolean).join(' · '))),
+      served(f) && proc(f), (f.country || f.as_org) && el('span', { class: 'sub' }, [f.country, f.as_org].filter(Boolean).join(' · '))),
     el('td', {}, f.app, el('span', { class: 'sub' }, f.transport)),
     el('td', {}, el('span', { class: 'tag' + (f.encrypted === 'no' ? ' warning' : '') }, enc[f.encrypted]), f.sensitive && el('span', { class: 'tag high' }, '⚠ ' + f.sensitive.replaceAll('_', ' '))),
     el('td', { class: 'num' }, bytes(f.bytes_out)), el('td', { class: 'num' }, bytes(f.bytes_in)))), 'No active flows match.');

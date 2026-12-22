@@ -217,7 +217,13 @@ func (e *Engine) Change(c discovery.Change) []Alert {
 		} else if c.Device.Vendor != "" {
 			a.Detail = "Vendor: " + c.Device.Vendor
 		}
+		if c.Relay != "" {
+			a.Detail = strings.TrimSpace(a.Detail + " Connected through " + c.Relay + ".")
+		}
 	case discovery.ChangeAddr:
+		if e.newNetwork(c.Time) {
+			return nil // still learning which addresses devices have
+		}
 		a.Kind, a.Severity, a.Title = "ip_change", Info, fmt.Sprintf("%s now uses %s", name, c.IP)
 	case discovery.ChangeMoved:
 		a.Kind, a.Severity, a.Title = "ip_change", Warning, fmt.Sprintf("%s moved to %s", c.IP, name)
@@ -226,6 +232,24 @@ func (e *Engine) Change(c discovery.Change) []Alert {
 		return nil
 	}
 	return e.raise(nil, c.IP.String(), a)
+}
+
+// Inherit makes everything normal for one device normal for another that turned
+// out to share its history, so that correcting an entry raises no alerts. If
+// moved is set, the first device no longer exists.
+func (e *Engine) Inherit(from, to string, moved bool) {
+	for k := range e.known[from] {
+		kind, key, _ := strings.Cut(k, ":")
+		e.remember(to, kind, key)
+	}
+	if !moved {
+		return
+	}
+	delete(e.known, from)
+	if u := e.uploads[from]; u != nil && e.uploads[to] == nil {
+		e.uploads[to] = u
+	}
+	delete(e.uploads, from)
 }
 
 // LearnResolver trusts a DNS server advertised by DHCP.

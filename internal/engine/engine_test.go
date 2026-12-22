@@ -316,6 +316,71 @@ func TestCaptureTimeLimitAndExpiry(t *testing.T) {
 	})
 }
 
+// A recording names one device. Neither side of a relay may leak into the
+// other's, and it must survive the device's entry being replaced.
+func TestCaptureBehindRelay(t *testing.T) {
+	src := &feed{make(chan []byte)}
+	e := newEngine(t, src, false, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = e.Run(ctx) })
+	defer wg.Wait()
+	defer cancel()
+	web := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}
+	src.ch <- tp.UDP(tp.Extender, tp.H("01:00:5e:00:00:fb", "224.0.0.251"), 5353, 5353, tp.DNS("", 0, tp.PTR("_mywifiext._tcp.local", "x._mywifiext._tcp.local")))
+	src.ch <- tp.ARP(1, tp.TV, tp.Router.IP)
+	extID := tp.Extender.MAC.String()
+	tvID := extID + "@" + tp.TV.IP.String()
+	eventually(t, "TV", func() bool { _, ok := e.Registry().Get(tvID); return ok })
+	var ids []string
+	for _, dev := range []string{extID, tvID} {
+		c, err := e.StartCapture(dev, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+	}
+	src.ch <- tp.UDP(tp.TV, web, 1, 9999, []byte("from TV"))
+	src.ch <- tp.UDP(web, tp.TV, 9999, 1, []byte("to TV"))
+	src.ch <- tp.UDP(tp.Extender, web, 2, 9999, []byte("extender"))
+	src.ch <- tp.ARP(1, tp.TV, tp.Router.IP)
+	// The server's answer reveals the TV's own MAC.
+	bcast := tp.H("ff:ff:ff:ff:ff:ff", "255.255.255.255")
+	src.ch <- tp.UDP(tp.H(extID, "0.0.0.0"), bcast, 68, 67, tp.DHCP(1, tp.TabletMAC, netip.Addr{}, map[uint8][]byte{53: {decode.DHCPRequest}, 50: tp.TV.IP.AsSlice()}))
+	src.ch <- tp.UDP(tp.Router, bcast, 67, 68, tp.DHCP(2, tp.TabletMAC, tp.TV.IP, map[uint8][]byte{53: {decode.DHCPAck}}))
+	eventually(t, "merge", func() bool { d, _ := e.Registry().Get(tvID); return d.ID == tp.TabletMAC.String() })
+	src.ch <- tp.UDP(tp.TV, web, 1, 9999, []byte("TV again"))
+	eventually(t, "packets", func() bool { return e.Status().Packets == 9 })
+	for i, want := range []string{"extender", "|TV again|from TV|to TV"} {
+		if !e.StopCapture(ids[i]) {
+			t.Fatal("capture not found")
+		}
+		path, ok := e.CapturePath(ids[i])
+		r, err := capture.OpenPcap(path, "")
+		if !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		var got []string
+		_ = r.Run(ctx, handlerFunc(func(f capture.Frame) {
+			var p decode.Packet
+			_ = decode.Decode(f.Data, decode.LinkEthernet, &p)
+			if p.DstPort != 67 { // sent with the extender's MAC and no address
+				got = append(got, string(p.Payload))
+			}
+		}))
+		r.Close()
+		slices.Sort(got) // several workers write to one recording
+		if s := strings.Join(got, "|"); s != want {
+			t.Errorf("recording %d holds %q, want %q", i, s, want)
+		}
+	}
+	for _, c := range e.Captures() {
+		if c.Device != extID && c.Device != tvID {
+			t.Errorf("recording listed under %q", c.Device)
+		}
+	}
+}
+
 func BenchmarkPipeline(b *testing.B) {
 	c := config.Default()
 	c.StateDir = b.TempDir()

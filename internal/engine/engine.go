@@ -167,7 +167,7 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 		e.workers = append(e.workers, &worker{e: e, in: make(chan *batch, c.Capture.Queue), link: o.Source.LinkType(), touched: map[touchKey]time.Time{},
 			table: flows.NewTable(flows.Config{Max: max(c.Flows.Max/n, 1), IdleTimeout: c.Flows.IdleTimeout, TCPIdle: c.Flows.TCPIdle, ActiveTimeout: c.Flows.ActiveTimeout})})
 	}
-	e.captures = &captureManager{dir: filepath.Join(c.StateDir, "pcap"), cfg: c.Pcap, link: o.Source.LinkType(), log: o.Log, snaplen: func(full bool) {
+	e.captures = &captureManager{dir: filepath.Join(c.StateDir, "pcap"), cfg: c.Pcap, belongs: e.belongs, link: o.Source.LinkType(), log: o.Log, snaplen: func(full bool) {
 		s, ok := o.Source.(interface{ SetSnaplen(int) error })
 		if !ok {
 			return
@@ -284,10 +284,22 @@ func (e *Engine) handle(m *message) {
 	}
 	for _, s := range m.sightings {
 		for _, c := range e.registry.Observe(s) {
-			if c.Kind == discovery.ChangeNew {
+			switch c.Kind {
+			case discovery.ChangeNew:
 				e.log.Info("new device", "device", c.Device.ID, "vendor", c.Device.Vendor)
+			case discovery.ChangeSplit:
+				e.log.Info("address belongs to a device behind another", "address", c.IP, "device", c.Device.ID, "relay", c.Other)
+				e.rules.Inherit(c.Other, c.Device.ID, false)
+				e.pending.Moves = append(e.pending.Moves, store.Move{From: c.Other, To: c.Device.ID, IP: c.IP, Since: c.Since})
+			case discovery.ChangeMerged:
+				e.log.Info("two entries are the same device", "device", c.Device.ID, "was", c.Other)
+				e.rules.Inherit(c.Other, c.Device.ID, true)
+				e.pending.Moves = append(e.pending.Moves, store.Move{From: c.Other, To: c.Device.ID})
 			}
 			e.pending.Alerts = append(e.pending.Alerts, e.rules.Change(c)...)
+		}
+		if len(e.pending.Moves) > 0 {
+			e.flush() // what follows may use the old id for another device
 		}
 	}
 	for i := range m.exports {
@@ -538,6 +550,7 @@ func (e *Engine) StartCapture(device string, d time.Duration) (Capture, error) {
 	if !ok {
 		return Capture{}, discovery.ErrNotFound
 	}
+	device = dev.ID
 	c, err := e.captures.start(device, d)
 	if err != nil {
 		return c, err
@@ -549,6 +562,26 @@ func (e *Engine) StartCapture(device string, d time.Duration) (Capture, error) {
 	default:
 	}
 	return c, nil
+}
+
+// belongs reports whether a device sent or received a packet. A MAC alone does
+// not tell: a relay must not be recorded along with the devices behind it.
+func (e *Engine) belongs(id string, p *decode.Packet) bool {
+	id = e.registry.Current(id) // it may be merged into another during the recording
+	src, dst := p.Src, p.Dst
+	if p.EtherType == decode.EtherARP {
+		src, dst = p.ARP.SenderIP, p.ARP.TargetIP
+	}
+	is := func(ip netip.Addr, mac decode.MAC) bool {
+		if mac.IsZero() || mac.IsMulticast() {
+			return false
+		}
+		if !ip.IsValid() || !e.nets.IsOnLink(ip) {
+			return mac.String() == id
+		}
+		return e.registry.Resolve(ip, mac, true) == id
+	}
+	return is(src, p.SrcMAC) || is(dst, p.DstMAC)
 }
 
 // StopCapture ends a running payload capture.

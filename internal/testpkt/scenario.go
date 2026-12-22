@@ -19,6 +19,13 @@ var (
 	Camera  = H("24:0a:c4:aa:00:30", "192.168.1.30")
 	NAS     = H("00:11:32:aa:00:40", "192.168.1.40")
 	Phone   = H("da:a1:19:aa:00:50", "192.168.1.50") // randomized MAC
+
+	// A Wi-Fi extender that sends its clients' traffic under its own MAC.
+	Extender = H("02:1b:2f:aa:00:60", "192.168.1.60")
+	TV       = Host{Extender.MAC, netip.MustParseAddr("192.168.1.61")}
+	Tablet   = Host{Extender.MAC, netip.MustParseAddr("192.168.1.62")}
+
+	TabletMAC = decode.MAC{0xf0, 0x18, 0x98, 0xaa, 0, 0x62} // only its DHCP messages show it
 )
 
 // via returns a remote address as seen on the LAN: behind the router's MAC.
@@ -35,7 +42,8 @@ func mcast(ip string) Host {
 
 // Scenario passes write the frames of a small home network: address assignment,
 // service announcements, TLS, QUIC and plaintext traffic, a camera using an
-// unexpected resolver, and a phone that joins later and takes over an address.
+// unexpected resolver, a phone that joins later and takes over an address, and a
+// TV and a tablet behind a Wi-Fi extender.
 func Scenario(write func(ts time.Time, wireLen int, data []byte) error) error {
 	var err error
 	at := ScenarioStart
@@ -91,5 +99,22 @@ func Scenario(write func(ts time.Time, wireLen int, data []byte) error) error {
 	put(ARP(1, Phone, Router.IP), UDP(Phone, via("192.0.2.123"), 123, 123, append([]byte{0x23}, make([]byte, 47)...)))
 	at = at.Add(time.Minute)
 	put(ARP(2, Host{Phone.MAC, Printer.IP}, Router.IP))
+
+	// The TV is heard first and looks like the owner of the extender's MAC.
+	at = at.Add(time.Minute)
+	mdns := mcast("224.0.0.251")
+	put(ARP(1, TV, Router.IP))
+	put(Conn(TV, via("198.51.100.40"), 53001, 443, TLSClientHello("tv.example.com"), make([]byte, 30000))...)
+	put(UDP(TV, mdns, 5353, 5353, DNS("", 0, PTR("_airplay._tcp.local", "Living Room._airplay._tcp.local"),
+		TXT("Living Room._airplay._tcp.local", "model=webOS TV"), A("living-room-tv.local", TV.IP.String(), 120))))
+	at = at.Add(5 * time.Second)
+	put(ARP(1, Extender, Router.IP), UDP(Extender, mdns, 5353, 5353, DNS("", 0,
+		PTR("_mywifiext._tcp.local", "ext._mywifiext._tcp.local"), A("ext.local", Extender.IP.String(), 120))))
+	put(Conn(TV, via("198.51.100.40"), 53002, 443, TLSClientHello("tv.example.com"), make([]byte, 5000))...)
+	lease := map[uint8][]byte{53: {decode.DHCPRequest}, 12: []byte("kids-ipad"), 50: Tablet.IP.AsSlice()}
+	put(UDP(Host{Extender.MAC, zero.IP}, bcast, 68, 67, DHCP(1, TabletMAC, netip.Addr{}, lease)))
+	at = at.Add(time.Second)
+	put(ARP(1, Tablet, Router.IP))
+	put(Conn(Tablet, via("198.51.100.41"), 53003, 443, TLSClientHello("games.example.com"), make([]byte, 9000))...)
 	return err
 }

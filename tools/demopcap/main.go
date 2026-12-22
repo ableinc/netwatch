@@ -41,9 +41,10 @@ func main() {
 	sites := []struct{ name, ip string }{{"www.example.com", "93.184.216.34"}, {"cdn.example.net", "198.51.100.20"}, {"mail.example.org", "198.51.100.30"}, {"updates.example.com", "203.0.113.80"}}
 	rnd := rand.New(rand.NewPCG(1, 2))
 	port := uint16(41000)
+	joined := map[tp.Host]int{tp.Phone: 21, tp.Extender: 23, tp.TV: 23, tp.Tablet: 23} // minutes, as in the scenario
 	for minute := range 60 {
-		for _, h := range []tp.Host{tp.Laptop, tp.Phone, tp.NAS} {
-			if h == tp.Phone && minute < 21 {
+		for _, h := range []tp.Host{tp.Laptop, tp.Phone, tp.NAS, tp.TV, tp.Tablet} {
+			if minute < joined[h] {
 				continue
 			}
 			site := sites[rnd.IntN(len(sites))]
@@ -54,8 +55,8 @@ func main() {
 				pkts = append(pkts, packet{at.Add(time.Duration(i) * time.Millisecond), f})
 			}
 		}
-		for _, h := range []tp.Host{tp.Laptop, tp.Camera, tp.NAS, tp.Phone, tp.Router} {
-			if h != tp.Phone || minute >= 21 {
+		for _, h := range []tp.Host{tp.Laptop, tp.Camera, tp.NAS, tp.Phone, tp.Router, tp.Extender, tp.TV, tp.Tablet} {
+			if minute >= joined[h] {
 				pkts = append(pkts, packet{now.Add(time.Duration(minute-60)*time.Minute + 55*time.Second), tp.ARP(1, h, tp.Router.IP)})
 			}
 		}

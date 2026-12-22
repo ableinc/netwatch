@@ -1,9 +1,12 @@
-device 00:11:32:aa:00:01 vendor="Synology Incorporated" host="" type="router" random=false online=false router=true addrs=192.168.1.1 fe80::1 
+device 00:11:32:aa:00:01 vendor="Synology Incorporated" host="" type="router" random=false online=true router=true addrs=192.168.1.1 fe80::1 
 device a4:83:e7:aa:00:10 vendor="Apple, Inc." host="anna-macbook" type="computer" random=false online=false router=false addrs=192.168.1.10 
 device 00:26:ab:aa:00:20 vendor="Seiko Epson Corporation" host="office-printer" type="printer" random=false online=false router=false addrs=
 device 24:0a:c4:aa:00:30 vendor="Espressif Inc." host="" type="smart home" random=false online=false router=false addrs=192.168.1.30 
 device 00:11:32:aa:00:40 vendor="Synology Incorporated" host="" type="nas" random=false online=false router=false addrs=192.168.1.40 
 device da:a1:19:aa:00:50 vendor="" host="" type="" random=true online=true router=false addrs=192.168.1.50 192.168.1.20 
+device 02:1b:2f:aa:00:60 vendor="" host="ext" type="Wi-Fi extender" random=false online=true router=false addrs=192.168.1.60 
+device 02:1b:2f:aa:00:60@192.168.1.61 vendor="" host="living-room-tv" type="tv" random=false online=true router=false addrs=192.168.1.61 
+device f0:18:98:aa:00:62 vendor="Apple, Inc." host="kids-ipad" type="tablet" random=false online=true router=false addrs=192.168.1.62 
 flow udp 0.0.0.0:68 > 255.255.255.255:67 multicast app=dhcp enc=no domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=a4:83:e7:aa:00:10>
 flow udp 192.168.1.1:67 > 192.168.1.10:68 internal app=dhcp enc=no domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=00:11:32:aa:00:01>a4:83:e7:aa:00:10
 flow icmp6 fe80::1:0 > ff02::1:0 multicast app=icmp6 enc=unknown domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=00:11:32:aa:00:01>
@@ -16,7 +19,16 @@ flow udp 192.168.1.30:52000 > 8.8.8.8:53 outbound app=dns enc=no domain=/ alpn= 
 flow tcp 192.168.1.30:52001 > 203.0.113.9:80 outbound app=http enc=no domain=cam.example.cn/host alpn= state=closed pkts=5/3 retrans=0 sensitive="password" dev=24:0a:c4:aa:00:30>
 flow tcp 198.51.100.7:40022 > 192.168.1.40:22 inbound app=ssh enc=yes domain=/ alpn= state=closed pkts=5/3 retrans=0 sensitive="" dev=>00:11:32:aa:00:40
 flow udp 192.168.1.50:123 > 192.0.2.123:123 outbound app=ntp enc=no domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=da:a1:19:aa:00:50>
+flow tcp 192.168.1.61:53001 > 198.51.100.40:443 outbound app=https enc=yes domain=tv.example.com/sni alpn= state=closed pkts=6/24 retrans=0 sensitive="" dev=02:1b:2f:aa:00:60@192.168.1.61>
+flow udp 192.168.1.61:5353 > 224.0.0.251:5353 multicast app=mdns enc=no domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=02:1b:2f:aa:00:60@192.168.1.61>
+flow udp 192.168.1.60:5353 > 224.0.0.251:5353 multicast app=mdns enc=no domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=02:1b:2f:aa:00:60>
+flow tcp 192.168.1.61:53002 > 198.51.100.40:443 outbound app=https enc=yes domain=tv.example.com/sni alpn= state=closed pkts=6/6 retrans=0 sensitive="" dev=02:1b:2f:aa:00:60@192.168.1.61>
+flow udp 0.0.0.0:68 > 255.255.255.255:67 multicast app=dhcp enc=no domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=02:1b:2f:aa:00:60>
+flow tcp 192.168.1.62:53003 > 198.51.100.41:443 outbound app=https enc=yes domain=games.example.com/sni alpn= state=closed pkts=6/9 retrans=0 sensitive="" dev=f0:18:98:aa:00:62>
 alert 0s unusual_resolver warning "Espressif Inc. (24:0a:c4:aa:00:30) uses DNS server 8.8.8.8"
 alert 0s sensitive_plaintext high "Unencrypted password between Espressif Inc. (24:0a:c4:aa:00:30) and cam.example.cn"
 alert 20m0s new_device warning "New device: da:a1:19:aa:00:50"
 alert 21m0s ip_change warning "192.168.1.20 moved to da:a1:19:aa:00:50"
+alert 22m0s new_device warning "New device: 02:1b:2f:aa:00:60"
+alert 22m5s ip_change info "living-room-tv now uses 192.168.1.60"
+alert 22m5s new_device warning "New device: kids-ipad"

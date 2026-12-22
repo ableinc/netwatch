@@ -136,3 +136,57 @@ func TestMigrations(t *testing.T) {
 		t.Error("opened a database from a newer version")
 	}
 }
+
+func TestMoves(t *testing.T) {
+	s, _ := open(t)
+	ctx, now := t.Context(), time.UnixMilli(1700000000000)
+	flow := func(id uint64, client string, at time.Time) flows.Record {
+		r := record(id, at)
+		r.ClientDevice, r.ServerDevice, r.Client = "relay", "", netip.MustParseAddr(client)
+		return r
+	}
+	total := Traffic{BytesIn: 10, BytesOut: 1, Flows: 1}
+	b := &Batch{
+		Devices: []discovery.Device{{ID: "relay"}, {ID: "a"}, {ID: "b"}},
+		Flows:   []flows.Record{flow(1, "10.0.0.1", now), flow(2, "10.0.0.2", now), flow(3, "10.0.0.2", now.Add(-time.Hour))},
+		Rollups: map[RollupKey]Traffic{{"a", 'd', 86400}: total, {"b", 'd', 86400}: total, {"a", 'd', 0}: total},
+		Tops:    map[TopKey]Traffic{{"a", "app", "dns", now.Unix()}: total, {"b", "app", "dns", now.Unix()}: total},
+		Dests:   map[DestKey][2]time.Time{{"a", "x"}: {now.Add(-time.Hour), now}, {"b", "x"}: {now, now.Add(time.Hour)}},
+		Alerts:  []alerts.Alert{{Time: now, Device: "a", Kind: "new_device"}},
+		Learned: []alerts.Learned{{Device: "a", Kind: "asn", Key: "1"}, {Device: "b", Kind: "asn", Key: "1"}, {Device: "a", Kind: "asn", Key: "2"}},
+		// In one batch: the address moves to a, which then becomes b.
+		Moves: []Move{{From: "relay", To: "a", IP: netip.MustParseAddr("10.0.0.2"), Since: now.Add(-time.Minute)}, {From: "a", To: "b"}},
+	}
+	if err := s.Write(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	owner := map[uint64]string{}
+	fl, _ := s.Flows(ctx, FlowQuery{})
+	for _, f := range fl {
+		owner[f.ID] = f.ClientDevice
+	}
+	if owner[1] != "relay" || owner[2] != "b" || owner[3] != "relay" {
+		t.Errorf("flows belong to %v", owner)
+	}
+	if ds, _ := s.Devices(ctx); len(ds) != 2 {
+		t.Errorf("%d devices", len(ds))
+	}
+	if p, _ := s.Rollup(ctx, "b", "d", time.Time{}, now); len(p) != 2 || p[1].BytesIn != 20 || p[1].Flows != 2 {
+		t.Errorf("rollups %+v", p)
+	}
+	if p, _ := s.Rollup(ctx, "a", "d", time.Time{}, now); len(p) != 0 {
+		t.Errorf("left behind: %+v", p)
+	}
+	if top, _ := s.Tops(ctx, "b", "app", now.Add(-time.Hour), 5); len(top) != 1 || top[0].BytesIn != 20 {
+		t.Errorf("tops %+v", top)
+	}
+	if d, _ := s.Destinations(ctx, "b", 5); len(d) != 1 || !d[0].First.Equal(now.Add(-time.Hour)) || !d[0].Last.Equal(now.Add(time.Hour)) {
+		t.Errorf("destinations %+v", d)
+	}
+	if as, _ := s.Alerts(ctx, "b", false, 5); len(as) != 1 {
+		t.Errorf("alerts %+v", as)
+	}
+	if l, _ := s.Learned(ctx); len(l) != 2 {
+		t.Errorf("learned %+v", l)
+	}
+}

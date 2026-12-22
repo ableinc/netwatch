@@ -30,7 +30,8 @@ and card numbers in the first packets of unencrypted connections and records onl
 the category ("password"), never the match. A test asserts that a password in the
 fixture traffic does not reach the database files.
 
-A recording starts only on an authenticated request naming one device, is limited
+A recording starts only on an authenticated request naming one device (for a Wi-Fi
+extender, not the devices behind it), is limited
 in time (10 minutes) and size (100 MB), raises an alert and shows a banner in the UI.
 
 netwatch makes no outbound connections, apart from active discovery if you enable it.
@@ -51,7 +52,9 @@ Known gaps: discovery protocols are unauthenticated, so names, types and
 addresses can be spoofed. A forged DNS answer can mislabel a flow (its
 name is marked as coming from DNS). A rogue DHCP server's resolvers are trusted
 unless `alerts.resolvers` is set. A flood of fake devices can fill the
-inventory and hide a new one; watch `devices_denied`.
+inventory and hide a new one; watch `devices_denied`. A device can pose as a Wi-Fi
+extender and make up devices behind itself. It cannot take over another device's address
+that way without the usual alert.
 
 **A web page tries to reach the UI.** It listens on loopback, needs a token,
 rejects cross-origin writes, uses a `SameSite=Strict`, `HttpOnly` cookie, and only

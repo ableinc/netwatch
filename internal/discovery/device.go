@@ -3,6 +3,7 @@ package discovery
 
 import (
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ type Addr struct {
 	IP    netip.Addr `json:"ip"`
 	First time.Time  `json:"first_seen"`
 	Last  time.Time  `json:"last_seen"`
+	Own   bool       `json:"own,omitzero"` // proven to be used by the MAC's owner itself; see relay.go
 }
 
 // Name is a hostname a device announced and where it came from.
@@ -34,7 +36,7 @@ type Hints struct {
 
 // Device is one entry of the inventory.
 type Device struct {
-	ID        string    `json:"id"` // MAC address, or "ip:<addr>" when unknown
+	ID        string    `json:"id"` // MAC address, "<relay MAC>@<IPv4>" behind a relay, or "ip:<addr>"
 	MAC       string    `json:"mac,omitzero"`
 	Vendor    string    `json:"vendor,omitzero"`
 	RandomMAC bool      `json:"random_mac,omitzero"`
@@ -50,6 +52,10 @@ type Device struct {
 	Label     string    `json:"label,omitzero"`
 	Notes     string    `json:"notes,omitzero"`
 	Known     bool      `json:"known"` // acknowledged by the user
+
+	Via        string    `json:"via,omitzero"`         // the relay this device is behind
+	RelaySince time.Time `json:"relay_since,omitzero"` // when this MAC was found to be shared by several devices
+	Former     []string  `json:"former_ids,omitempty"` // ids of entries merged into this one
 }
 
 // DisplayName is the best human-readable name available.
@@ -67,7 +73,7 @@ func (d *Device) DisplayName() string {
 
 func (d *Device) clone() Device {
 	c := *d
-	c.Addrs, c.Names, c.Hints.Services = slices.Clone(d.Addrs), slices.Clone(d.Names), slices.Clone(d.Hints.Services)
+	c.Addrs, c.Names, c.Hints.Services, c.Former = slices.Clone(d.Addrs), slices.Clone(d.Names), slices.Clone(d.Hints.Services), slices.Clone(d.Former)
 	return c
 }
 
@@ -75,12 +81,21 @@ const (
 	maxAddrs    = 32
 	maxNames    = 8
 	maxServices = 32
+	maxAliases  = 16
+	maxFormer   = 8
 )
 
 var nameRank = map[string]int{"dhcp": 4, "mdns": 3, "netbios": 2, "llmnr": 1}
 
-// refresh recomputes the derived fields.
+// Browsers announce throwaway UUID names over mDNS to hide addresses in WebRTC.
+var throwawayName = regexp.MustCompile(`(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// refresh drops announcements that say nothing about the device and recomputes
+// the derived fields.
 func (d *Device) refresh() {
+	d.Names = slices.DeleteFunc(d.Names, func(n Name) bool { return throwawayName.MatchString(n.Name) })
+	d.Hints.Services = slices.DeleteFunc(d.Hints.Services, func(s string) bool { return s == "_services._dns-sd._udp" })
+	d.Hostname = ""
 	best := -1
 	for _, n := range d.Names {
 		if r := nameRank[n.Source]; r > best {
@@ -88,6 +103,12 @@ func (d *Device) refresh() {
 		}
 	}
 	d.Type = guessType(d)
+	if !d.RelaySince.IsZero() {
+		d.RandomMAC = false // made up, but not to hide who it is
+		if d.Type == "" {
+			d.Type = "network bridge"
+		}
+	}
 }
 
 type typeRule struct {
@@ -108,12 +129,13 @@ var typeRules = map[string][]typeRule{
 		{"nas", 4, []string{"_adisk.", "_nfs.", "_afpovertcp.", "device:mediaserver"}},
 		{"router", 5, []string{"internetgatewaydevice"}},
 		{"phone", 4, []string{"_apple-mobdev2."}},
+		{extenderType, 8, extenderServices},
 		{"computer", 2, []string{"_workstation.", "_smb.", "_ssh.", "_sftp-ssh.", "_rfb."}},
 	},
 	"text": { // hostname, model, SSDP server, DHCP vendor class
 		{"phone", 4, []string{"iphone", "android-dhcp", "pixel", "galaxy", "oneplus"}},
 		{"tablet", 5, []string{"ipad", "tablet", "kindle"}},
-		{"computer", 4, []string{"msft 5.0", "macbook", "imac", "desktop-", "laptop", "thinkpad", "macmini", "mac mini"}},
+		{"computer", 4, []string{"msft 5.0", "macbook", "imac", "desktop-", "laptop", "thinkpad", "macmini", "mac mini", "shairportsync"}},
 		{"tv", 5, []string{"appletv", "apple tv", "roku", "bravia", "webos", "smarttv", "smart-tv", "chromecast", "firetv", "samsung tv", "[tv]"}},
 		{"game console", 6, []string{"xbox", "playstation", "ps4", "ps5", "nintendo"}},
 		{"printer", 5, []string{"printer", "laserjet", "officejet", "deskjet", "epson", "brother "}},

@@ -11,12 +11,14 @@ const (
 	DHCPDiscover = 1
 	DHCPRequest  = 3
 	DHCPAck      = 5
+	DHCPNak      = 6
 	DHCPInform   = 8
 )
 
 // DHCP is a decoded DHCPv4 message.
 type DHCP struct {
 	FromClient  bool
+	Relayed     bool // a DHCP relay agent forwarded it from another segment
 	Type        uint8
 	ClientMAC   MAC
 	ClientIP    netip.Addr // address in use by the client, if any
@@ -36,7 +38,7 @@ func ParseDHCP(b []byte) (*DHCP, error) {
 	if b[1] != 1 || b[2] != 6 || binary.BigEndian.Uint32(b[236:]) != 0x63825363 {
 		return nil, errMalformed
 	}
-	d := &DHCP{FromClient: b[0] == 1}
+	d := &DHCP{FromClient: b[0] == 1, Relayed: nonZero4(b[24:28]).IsValid()}
 	copy(d.ClientMAC[:], b[28:34])
 	d.ClientIP = nonZero4(b[12:16])
 	d.YourIP = nonZero4(b[16:20])

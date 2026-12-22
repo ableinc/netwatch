@@ -53,16 +53,29 @@ func Extract(p *decode.Packet, nets *Nets, dns *decode.DNSMessage, emit func(Sig
 		}
 		s.Source = "dhcp"
 		if d.FromClient {
-			// A relay forwards with its own MAC; chaddr is always the client.
+			// chaddr is always the client, whoever sent the frame.
 			s.MAC, s.IP = d.ClientMAC, d.ClientIP
+			if p.SrcPort == 68 && !d.Relayed { // straight from the client, not from a relay agent
+				if s.Lease = d.ClientIP; !s.Lease.IsValid() && d.Type == decode.DHCPRequest {
+					s.Lease = d.RequestedIP
+				}
+				if p.SrcMAC != d.ClientMAC {
+					s.Via = p.SrcMAC
+				}
+			}
 			s.Name, s.VendorClass, s.DHCPParams = d.Hostname, d.VendorClass, hex.EncodeToString(d.Params)
 		} else if d.Type == decode.DHCPAck && d.YourIP.IsValid() {
 			s.MAC, s.IP = d.ClientMAC, d.YourIP
+		} else if d.Type == decode.DHCPNak {
+			s.MAC, s.IP, s.Refused = d.ClientMAC, netip.Addr{}, true
 		} else {
 			return true
 		}
 		if s.IP.IsValid() && !nets.IsLocal(s.IP) {
 			s.IP = netip.Addr{}
+		}
+		if s.Lease.IsValid() && !nets.IsLocal(s.Lease) {
+			s.Lease = netip.Addr{}
 		}
 		emit(s)
 	case p.SrcPort == 5353 && dns != nil:
@@ -100,6 +113,7 @@ func Extract(p *decode.Packet, nets *Nets, dns *decode.DNSMessage, emit func(Sig
 
 // mdns fills in the hostname, services and model from an mDNS response.
 func mdns(s *Sighting, m *decode.DNSMessage) {
+	var owners []string // the names of s.Aliases
 	for _, r := range m.Records {
 		switch r.Type {
 		case decode.TypeA, decode.TypeAAAA:
@@ -107,6 +121,9 @@ func mdns(s *Sighting, m *decode.DNSMessage) {
 			// and proxies do not rename devices.
 			if r.Addr == s.IP {
 				s.Name = strings.TrimSuffix(r.Name, ".local")
+			} else if len(s.Aliases) < maxAliases && r.Addr.IsValid() {
+				s.Aliases = append(s.Aliases, r.Addr)
+				owners = append(owners, r.Name)
 			}
 		case decode.TypePTR:
 			if strings.HasSuffix(r.Name, "._tcp.local") || strings.HasSuffix(r.Name, "._udp.local") {
@@ -126,4 +143,12 @@ func mdns(s *Sighting, m *decode.DNSMessage) {
 			}
 		}
 	}
+	// Only addresses under the sender's own name are the sender's.
+	keep := s.Aliases[:0]
+	for i, a := range s.Aliases {
+		if s.Name != "" && strings.EqualFold(strings.TrimSuffix(owners[i], ".local"), s.Name) {
+			keep = append(keep, a)
+		}
+	}
+	s.Aliases = keep
 }

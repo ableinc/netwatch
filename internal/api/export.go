@@ -83,7 +83,7 @@ func (f *FlowWriter) Close() error {
 // WriteDevicesCSV writes the inventory as CSV.
 func WriteDevicesCSV(w io.Writer, ds []discovery.Device) error {
 	c := csv.NewWriter(w)
-	_ = c.Write([]string{"id", "mac", "name", "hostname", "vendor", "type", "random_mac", "addresses", "first_seen", "last_seen", "known", "notes"})
+	_ = c.Write([]string{"id", "mac", "name", "hostname", "vendor", "type", "random_mac", "addresses", "first_seen", "last_seen", "known", "notes", "via"})
 	for i := range ds {
 		d := &ds[i]
 		var ips []string
@@ -91,7 +91,7 @@ func WriteDevicesCSV(w io.Writer, ds []discovery.Device) error {
 			ips = append(ips, a.IP.String())
 		}
 		_ = c.Write([]string{d.ID, d.MAC, cell(d.Label), cell(d.Hostname), cell(d.Vendor), d.Type, strconv.FormatBool(d.RandomMAC), strings.Join(ips, " "),
-			d.FirstSeen.UTC().Format(time.RFC3339), d.LastSeen.UTC().Format(time.RFC3339), strconv.FormatBool(d.Known), cell(d.Notes)})
+			d.FirstSeen.UTC().Format(time.RFC3339), d.LastSeen.UTC().Format(time.RFC3339), strconv.FormatBool(d.Known), cell(d.Notes), d.Via})
 	}
 	c.Flush()
 	return c.Error()

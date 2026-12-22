@@ -127,10 +127,11 @@ func TestEndpoints(t *testing.T) {
 		code               int
 		want               string
 	}{
-		{"GET", "/api/v1/status", "", 200, `"packets":67`},
+		{"GET", "/api/v1/status", "", 200, `"packets":130`},
 		{"GET", "/api/v1/devices", "", 200, "anna-macbook"},
 		{"PATCH", "/api/v1/devices/" + laptop, `{"label":"Anna","known":true}`, 200, `"label":"Anna"`},
 		{"GET", "/api/v1/devices/" + laptop, "", 200, `"known":true`},
+		{"GET", "/api/v1/devices/" + url.PathEscape(tp.Extender.MAC.String()+"@"+tp.TV.IP.String()), "", 200, `"via":"` + tp.Extender.MAC.String()},
 		{"PATCH", "/api/v1/devices/" + laptop, `{"mac":"x"}`, 400, "invalid"},
 		{"PATCH", "/api/v1/devices/nope", `{}`, 404, ""},
 		{"GET", "/api/v1/devices/" + laptop + "/bandwidth?range=17000h", "", 200, `"granularity":"d"`},
@@ -147,7 +148,7 @@ func TestEndpoints(t *testing.T) {
 		{"PUT", "/api/v1/settings/alerts", `{"disabled":["bogus"],"cooldown_seconds":60,"upload_min_bytes_per_minute":1,"upload_factor":2}`, 400, "bogus"},
 		{"POST", "/api/v1/captures", `{"device":"nope","seconds":5}`, 404, ""},
 		{"POST", "/api/v1/captures", `{"device":"` + tp.Laptop.MAC.String() + `","seconds":999999}`, 400, "duration"},
-		{"GET", "/metrics", "", 200, "netwatch_packets_total 67"},
+		{"GET", "/metrics", "", 200, "netwatch_packets_total 130"},
 		{"GET", "/api/v1/nothing", "", 404, ""},
 	} {
 		w := do(h, tt.method, tt.path, tt.body)

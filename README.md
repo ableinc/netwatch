@@ -189,6 +189,12 @@ flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
   not reassemble them, and can raise false alarms (one in ten random 16-digit
   numbers starting with 2, 4, 5 or 6 passes the card check).
 - Phones rotate randomized MACs and then appear as new devices.
+- Wi-Fi extenders often send their clients' traffic under their own MAC. netwatch lists those
+  clients separately, "behind" the extender, once something gives it away: the client's DHCP
+  request, a NETGEAR extender's announcement, or two mDNS names in use at once. Until then they
+  look like one device. A client whose DHCP request was not seen is known by its address, so it gets
+  a new entry when the address changes. IPv6 traffic that cannot be tied to a client is
+  credited to the extender. Totals from before a client was told apart stay with the extender.
 - Retransmit counts include reordering. Offloading merges packets, so
   packet counts are below what was on the wire.
 - An address on the blocklist or a new country is reported about 5 seconds after contact.
@@ -198,7 +204,12 @@ flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
 
 ## Verification status
 
-Development had no root and no real LAN, so:
+Development had no root, so live testing is limited to what is listed here:
+
+**Checked live**: one run in endpoint mode on a home LAN over Ethernet. It captured through
+the kernel ring and discovered 17 devices in under two minutes, with no errors logged.
+The web UI showed its flows with server names, countries, operators and process names.
+Telling apart devices behind a Wi-Fi extender was added later and tested on synthetic packets only.
 
 **Checked on fixtures and synthetic packets**: all parsers (with fuzzing), flow
 tracking, discovery, alerts, storage, the full pipeline on a generated capture that
@@ -212,8 +223,8 @@ GeoLite2 files were only imitated by a test database with the same layout.
 unprivileged capability dropping on all threads, web API and UI in headless Chrome
 (replayed data), systemd unit syntax, `list-interfaces` on one desktop with Ethernet and Wi-Fi.
 
-**Not verified**: live capture on any interface, promiscuous mode, the ring under
-load, real DHCP/mDNS/SSDP devices, live conntrack, sending ARP/ICMP probes, switching
+**Not verified**: gateway and mirror mode, promiscuous mode, the ring under load, long
+runs, live conntrack, sending ARP/ICMP probes, switching
 from root to another user, the systemd unit running, the eBPF program loading, the
 arm64 binary on hardware.
 

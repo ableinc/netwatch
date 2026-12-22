@@ -70,6 +70,7 @@ database closes. Each stage ends because its input closed.
 * **Device**: keyed by MAC. Traffic with a local IP whose MAC cannot be known
   (tunnels, routed segments) uses the key `ip:<address>`. Randomized MACs are
   flagged, not treated as an error; a phone that rotates its MAC is a new device.
+  Devices behind a relay are a special case, see below.
 * **Flow**: 5-tuple oriented client → server. Orientation comes from the SYN, or
   from port numbers when capture starts mid-stream. Long flows are exported every
   `flows.active_timeout`: the stored row carries running totals and is replaced by
@@ -78,6 +79,36 @@ database closes. Each stage ends because its input closed.
   hourly totals per device per domain, destination, protocol.
 * **Destination**: first and last time a device contacted a domain or IP.
 * **Alert**: kind, severity, device, dedup key, time, acknowledgement.
+
+### Devices behind a relay
+
+Wi-Fi extenders, and computers that bridge a virtual machine onto Wi-Fi, send other
+devices' frames under their own MAC. Keyed by MAC, all of them would be one entry with
+mixed names, a wrong type and everyone's traffic. `internal/discovery/relay.go` separates
+them, using evidence only:
+
+| Evidence | Effect |
+|---|---|
+| DHCP request whose frame was not sent by the client it names, nor by a DHCP relay agent | The client is behind the sender. Its real MAC is its id, so it keeps its entry when its address changes |
+| The MAC announces an extender's setup service (NETGEAR's `_mywifiext`) | The MAC is shared; that address is the extender's own |
+| Two IPv4 addresses in use at the same time under different mDNS names | The MAC is shared; which address is its own is unknown |
+
+Once a MAC is known to be shared, each IPv4 address that is not the relay's own becomes
+a device `<MAC>@<address>`, linked to the relay by `via`. If DHCP later shows its MAC, the
+entry is merged into that one, with its history, label and notes. A server may refuse a DHCP
+request, so it counts after an acknowledgement, or once two seconds pass without a refusal. An
+address that was idle for over 30 minutes may have a new user, so then the old entry is
+only merged if the mDNS name matches too.
+
+What cannot be tied to a device is not guessed. IPv6 addresses are credited to a device
+behind a relay if it lists them in mDNS, uses the same mDNS name, or the address contains its
+MAC; others stay with the relay, without the names and services heard from them.
+Taking over an address that another device holds still raises an alert, as a relay looks
+like ARP spoofing. The host netwatch runs on is never split.
+
+A split happens after the fact. Stored flows have addresses, so they move to the new entry.
+Totals do not, so those from before the split stay with the relay; its page says so.
+What alerts consider normal is copied, so a split does not raise a burst of them.
 
 SQLite runs in WAL mode. Migrations are numbered SQL steps applied in a
 transaction and recorded in `schema_migrations`.
