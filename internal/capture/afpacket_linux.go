@@ -99,6 +99,12 @@ func OpenLive(o Options, log *slog.Logger) (_ *AFPacket, err error) {
 	return a, nil
 }
 
+// Supported reports whether frames of the interface can be decoded.
+func Supported(iface string) bool {
+	_, err := linkTypeOf(iface)
+	return err == nil
+}
+
 func linkTypeOf(iface string) (decode.LinkType, error) {
 	b, err := os.ReadFile("/sys/class/net/" + iface + "/type")
 	if err != nil {

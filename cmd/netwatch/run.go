@@ -48,7 +48,7 @@ func newLogger(c config.Log) *slog.Logger {
 
 func cmdRun(ctx context.Context, args []string, out io.Writer) error {
 	f := newFlags("run")
-	f.setting("iface", "interface", "network `interface` to monitor")
+	f.setting("iface", "interface", "network `interface` to monitor (see netwatch list-interfaces)")
 	f.setting("mode", "mode", "endpoint, gateway or mirror")
 	f.setting("listen", "web.listen", "web UI `address` (default 127.0.0.1:8080)")
 	f.setting("filter", "capture.filter", "only process traffic matching this `expression`, e.g. \"not port 22\"")
@@ -63,7 +63,7 @@ func cmdRun(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if c.Interface == "" && *replay == "" {
-		return fmt.Errorf("choose an interface with --iface; available: %s", strings.Join(interfaces(), ", "))
+		return fmt.Errorf("choose an interface with --iface; available: %s (details: netwatch list-interfaces)", strings.Join(interfaces(), ", "))
 	}
 	log := newLogger(c.Log)
 	if *replay != "" && !slices.ContainsFunc(f.sets, func(s [2]string) bool { return s[0] == "state_dir" }) {

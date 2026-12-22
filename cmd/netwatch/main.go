@@ -28,13 +28,14 @@ const usage = `netwatch - passive network monitor for networks you own or may mo
 Usage: netwatch <command> [flags]
 
 Commands:
-  run       capture traffic and serve the web UI
-  devices   list known devices
-  flows     list recorded flows
-  pcap      record one device's full traffic for a limited time (needs a running netwatch)
-  export    write recorded flows or devices as JSON or CSV
-  config    "config print" shows the effective configuration
-  version   print the version
+  list-interfaces  show the network interfaces you can monitor
+  run              capture traffic and serve the web UI
+  devices          list known devices
+  flows            list recorded flows
+  pcap             record one device's full traffic for a limited time (needs a running netwatch)
+  export           write recorded flows or devices as JSON or CSV
+  config           "config print" shows the effective configuration
+  version          print the version
 
 Run "netwatch <command> -h" for flags.
 `
@@ -60,6 +61,7 @@ var errUsage = errors.New("usage")
 func dispatch(ctx context.Context, args []string, out io.Writer) error {
 	cmds := map[string]func(context.Context, []string, io.Writer) error{
 		"run": cmdRun, "devices": cmdDevices, "flows": cmdFlows, "pcap": cmdPcap, "export": cmdExport, "config": cmdConfig, "version": cmdVersion,
+		"list-interfaces": cmdListInterfaces, "--list-interfaces": cmdListInterfaces,
 	}
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, usage)

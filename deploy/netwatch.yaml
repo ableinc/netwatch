@@ -1,7 +1,7 @@
 # /etc/netwatch/netwatch.yaml - only "interface" is required.
 # "netwatch config print" lists every setting with its current value.
 
-interface: eth0
+interface: eth0    # "netwatch list-interfaces" shows the names
 
 # endpoint: this machine only, with process names
 # gateway:  this machine routes or bridges the LAN; use the LAN-side interface
