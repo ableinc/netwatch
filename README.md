@@ -603,37 +603,6 @@ so clearing does not bring back alerts about things it has already reported as n
   counted as separate flows without ports.
 - Wi-Fi monitor mode, pcapng files and non-Linux systems are not supported.
 
-## Verification status
-
-Development had no root, so live testing is limited to what is listed here:
-
-**Checked live**: one run in endpoint mode on a home LAN over Ethernet. It captured through
-the kernel ring and discovered 17 devices in under two minutes, with no errors logged.
-The web UI showed its flows with server names, countries, operators and process names.
-Telling apart devices behind a Wi-Fi extender was added later and tested on synthetic packets only.
-
-**Checked on fixtures and synthetic packets**: all parsers (with fuzzing), flow
-tracking, discovery, alerts, storage, the full pipeline on a generated capture that
-tcpdump also reads without complaint, the TPACKET_V3 block parser on synthetic
-blocks with offsets checked against kernel headers, conntrack parsing, probe pacing.
-
-**Checked with real data**: GeoIP lookups in the built-in table and in a Merged-IP file.
-GeoLite2 files were only imitated by a test database with the same layout.
-
-**Checked against a real system**: process attribution of the test's own sockets,
-showing flow content from recordings of synthetic live traffic,
-unprivileged capability dropping on all threads, web API and UI in headless Chrome
-(replayed data), systemd unit syntax, `list-interfaces` on one desktop with Ethernet and Wi-Fi.
-
-**Not verified**: flow content from a recording on a real interface, gateway and mirror mode, promiscuous mode, the ring under load, long
-runs, live conntrack, sending ARP/ICMP probes, switching
-from root to another user, the systemd unit running, the eBPF program loading, the
-arm64 binary on hardware.
-
-`make build && sudo scripts/livetest.sh` tests live capture, process
-attribution, recording and privilege dropping between two temporary network
-namespaces, without touching your network.
-
 ## Troubleshooting
 
 | Symptom                                 | Cause                                                                                           |
@@ -657,6 +626,10 @@ make fuzz FUZZTIME=1m
 make bench
 go test ./internal/engine -update    # regenerate the golden capture
 ```
+
+`make build && sudo scripts/livetest.sh` tests live capture, process
+attribution, recording and privilege dropping between two temporary network
+namespaces, without touching your network.
 
 [DESIGN.md](DESIGN.md) explains the architecture.
 
