@@ -392,9 +392,11 @@ func TestFlowContent(t *testing.T) {
 	defer cancel()
 	web, router := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}, tp.Router
 	post := []byte("POST /save HTTP/1.1\r\nHost: app\r\nContent-Length: 9\r\n\r\n{\"n\": 42}")
+	sent := uint64(0)
+	send := func(b []byte) { src.ch <- b; sent++ }
 	say := func(server tp.Host, port uint16) {
 		for _, f := range tp.Conn(tp.Laptop, server, port, 80, post, []byte("HTTP/1.1 204 No Content\r\n\r\n")) {
-			src.ch <- f
+			send(f)
 		}
 	}
 	find := func(port uint16) (id uint64) {
@@ -409,12 +411,13 @@ func TestFlowContent(t *testing.T) {
 		return id
 	}
 	say(web, 40001) // before the recording
-	src.ch <- tp.UDP(tp.Laptop, web, 40004, 9999, []byte("first"))
+	send(tp.UDP(tp.Laptop, web, 40004, 9999, []byte("first")))
 	before := find(40001)
 	eventually(t, "devices", func() bool {
-		return len(e.Registry().List()) > 1 || func() bool { src.ch <- tp.ARP(1, router, tp.Laptop.IP); return false }()
+		return len(e.Registry().List()) > 1 || func() bool { send(tp.ARP(1, router, tp.Laptop.IP)); return false }()
 	})
-	time.Sleep(5 * time.Millisecond) // more than the rounding of timestamps
+	eventually(t, "earlier packets", func() bool { return e.Status().Packets == sent }) // a recording gets what is still queued
+	time.Sleep(5 * time.Millisecond)                                                    // more than the rounding of timestamps
 	// Recording both ends must not show everything twice.
 	var ids []string
 	for _, dev := range []string{tp.Laptop.MAC.String(), router.MAC.String()} {
@@ -479,9 +482,11 @@ func TestKeepPlaintext(t *testing.T) {
 	stop := sync.OnceFunc(func() { cancel(); wg.Wait() })
 	defer stop()
 	web := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}
+	sent := uint64(0)
 	say := func(from tp.Host, port, server uint16, req, resp string) {
 		for _, f := range tp.Conn(from, web, port, server, []byte(req), []byte(resp)) {
 			src.ch <- f
+			sent++
 		}
 	}
 	const req = "POST /in HTTP/1.1\r\nHost: app\r\nCookie: sid=topsecret\r\nContent-Length: 28\r\n\r\npassword=hunter2&note=public"
@@ -490,6 +495,9 @@ func TestKeepPlaintext(t *testing.T) {
 	id := tp.Laptop.MAC.String()
 	eventually(t, "devices", func() bool { _, ok := e.Registry().Get(id); return ok })
 	set := func(on bool) {
+		t.Helper()
+		// The setting applies to packets that are still queued, too.
+		eventually(t, "earlier packets", func() bool { return e.Status().Packets == sent })
 		if d, err := e.EditDevice(id, discovery.Meta{KeepContent: &on}); err != nil || d.KeepContent != on {
 			t.Fatal(d, err)
 		}
@@ -502,6 +510,7 @@ func TestKeepPlaintext(t *testing.T) {
 	say(tp.Laptop, 40006, 7777, "private protocol", "private answer")
 	say(tp.Laptop, 40007, 80, "GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n"+strings.Repeat("x", 1200))
 	src.ch <- tp.TCP(web, tp.Laptop, 80, 40007, decode.ACK, 99999, 0, bytes.Repeat([]byte("y"), 1400))
+	sent++
 	flow := func(port uint16) (id uint64) {
 		eventually(t, "flow", func() bool {
 			for _, f := range e.LiveFlows(flows.Filter{}, 100) {
