@@ -188,6 +188,18 @@ func (e *Engine) Start(now time.Time) {
 	}
 }
 
+// Reset forgets what was learned about devices and starts over at now. Rules and
+// the network's resolvers stay.
+func (e *Engine) Reset(now time.Time) {
+	clear(e.cooldown)
+	clear(e.known)
+	clear(e.uploads)
+	e.learned = nil
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.started, e.countries = now, now
+}
+
 // Started returns when monitoring began.
 func (e *Engine) Started() time.Time {
 	e.mu.Lock()

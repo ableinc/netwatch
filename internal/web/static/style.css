@@ -39,6 +39,7 @@ h3 { font-size: 14px; margin: 16px 0 6px; }
 .grid .panel { margin-top: 0; min-width: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
 .row h2 { margin: 0; }
+.row.end { justify-content: flex-end; margin-bottom: 0; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px; white-space: nowrap; }

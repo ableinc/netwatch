@@ -163,6 +163,27 @@ function table(headers, rows, empty) {
     el('tbody', {}, rows)));
 }
 
+// confirmed asks before something that cannot be undone. run does it; if it
+// fails, the dialog stays open and says why.
+function confirmed(title, text, action, run) {
+  const msg = el('p', { class: 'error', role: 'alert' });
+  const cancel = el('button', { autofocus: true, onclick: () => box.close() }, 'Cancel');
+  const go = el('button', { class: 'danger', onclick: async () => {
+    go.disabled = true;
+    msg.textContent = '';
+    try { await run(); box.close(); } catch (e) { msg.textContent = e.message; go.disabled = false; }
+  } }, action);
+  const box = el('dialog', { 'aria-labelledby': 'confirm-title', onclose: () => box.remove() },
+    el('h2', { id: 'confirm-title' }, title), text.map((t) => el('p', {}, t)), msg, el('div', { class: 'row end' }, cancel, go));
+  document.body.append(box);
+  box.showModal();
+}
+
+const clearDataButton = () => el('button', { class: 'danger', onclick: () => confirmed('Clear all data?', [
+  'This permanently deletes all devices with your labels and notes, all flows, traffic totals, kept content and alerts. It cannot be undone.',
+  'netwatch then starts fresh. Devices show up again when they send traffic, and it learns anew what is normal. Keeping plaintext is turned off for all devices.',
+  'Alert rules and recordings stay.'], 'Clear all data', async () => { await api('data', { method: 'DELETE' }); route(); }) }, 'Clear data');
+
 // ---- Views ----
 
 const sort = { key: 'online', desc: true };
@@ -184,7 +205,7 @@ function devicesView() {
   const summary = el('p', { class: 'muted' });
   const body = el('div', { class: 'panel' });
   const chart = el('section', { class: 'panel' });
-  main.replaceChildren(el('h1', {}, 'Devices'), summary, el('div', { class: 'row' }, search), body, chart);
+  main.replaceChildren(el('h1', {}, 'Devices'), summary, el('div', { class: 'row' }, search, clearDataButton()), body, chart);
   bandwidth(chart, '*', 'Internet traffic, all devices');
   const head = (key, name) => ({
     sort: sort.key === key ? (sort.desc ? 'descending' : 'ascending') : null,
@@ -375,7 +396,7 @@ async function flowsView() {
   };
   text.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 300); });
   for (const s of [device, transport, encrypted, source]) s.addEventListener('change', apply);
-  main.replaceChildren(el('h1', {}, 'Flows'), el('p', { class: 'muted' }, 'Select a flow to see its details, and its content if it was recorded or kept.'), el('div', { class: 'row' }, source, text, device, transport, encrypted, csv), box);
+  main.replaceChildren(el('h1', {}, 'Flows'), el('p', { class: 'muted' }, 'Select a flow to see its details, and its content if it was recorded or kept.'), el('div', { class: 'row' }, source, text, device, transport, encrypted, csv, clearDataButton()), box);
   apply();
 }
 

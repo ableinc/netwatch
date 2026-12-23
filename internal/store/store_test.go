@@ -1,7 +1,10 @@
 package store
 
 import (
+	"bytes"
+	"database/sql"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -111,6 +114,63 @@ func TestRetention(t *testing.T) {
 	h, _ := s.Rollup(ctx, "d", "h", old, now)
 	if len(fl) != 1 || fl[0].ID != 2 || len(m) != 1 || len(h) != 1 {
 		t.Errorf("kept %d flows, %d minutes, %d hours", len(fl), len(m), len(h))
+	}
+}
+
+// Clear must cover every table, also ones added later.
+func TestClear(t *testing.T) {
+	s, path := open(t)
+	ctx := t.Context()
+	b := Batch{Devices: []discovery.Device{{ID: "d", Label: "find-me"}}, Flows: []flows.Record{record(1, t0)},
+		Rollups: map[RollupKey]Traffic{{"d", 'm', 0}: {}}, Tops: map[TopKey]Traffic{{"d", "app", "x", 0}: {}}, Dests: map[DestKey]Contact{{"d", "x"}: {}},
+		Alerts: []alerts.Alert{{Time: t0, Title: "find-me"}}, Learned: []alerts.Learned{{Device: "d"}}, Content: []Packet{{Flow: 1}}}
+	if err := s.Write(ctx, &b); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"keep", "drop"} {
+		if err := s.PutSetting(ctx, k, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() map[string]int {
+		out := map[string]int{}
+		if err := s.query(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'schema_migrations'", nil, func(r *sql.Rows) error {
+			var name string
+			err := r.Scan(&name)
+			out[name] = 0
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for name := range out {
+			var n int
+			if err := s.r.QueryRow("SELECT count(*) FROM " + name).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = n
+		}
+		return out
+	}
+	for name, n := range count() {
+		if n == 0 {
+			t.Errorf("the test puts nothing into %s", name)
+		}
+	}
+	if err := s.Clear(ctx, "drop"); err != nil {
+		t.Fatal(err)
+	}
+	for name, n := range count() {
+		if want := map[string]int{"settings": 1}[name]; n != want {
+			t.Errorf("%d rows left in %s, want %d", n, name, want)
+		}
+	}
+	if err := s.Compact(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{path, path + "-wal"} {
+		if b, err := os.ReadFile(f); err != nil || bytes.Contains(b, []byte("find-me")) {
+			t.Errorf("%s still has deleted data (or %v)", f, err)
+		}
 	}
 }
 

@@ -337,6 +337,12 @@ func (t *Table) Drain(emit func(Export)) {
 	}
 }
 
+// Clear forgets every flow without exporting it.
+func (t *Table) Clear() {
+	clear(t.m)
+	t.lru.prev, t.lru.next, t.free = &t.lru, &t.lru, nil
+}
+
 // Each calls fn for flows from most to least recently active until it returns
 // false. The pointer must not be retained.
 func (t *Table) Each(fn func(*Flow) bool) {

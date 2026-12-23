@@ -84,7 +84,9 @@ type Engine struct {
 	rules    *alerts.Engine
 	workers  []*worker
 	messages chan message
-	writes   chan *store.Batch
+	writes   chan write
+	clears   chan chan<- error
+	ended    chan struct{} // closed when Run returns
 	inject   chan alerts.Alert
 	captures *captureManager
 	snaplen  snaplen
@@ -96,6 +98,9 @@ type Engine struct {
 
 	subMu sync.Mutex
 	subs  map[chan alerts.Alert]bool
+
+	epoch   atomic.Uint64 // counts calls of forget
+	clearMu sync.Mutex    // for Clear after Run
 
 	// Owned by the brain goroutine.
 	pending *store.Batch
@@ -125,7 +130,7 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 		reading:  make(chan struct{}, 2),
 		registry: discovery.NewRegistry(c.Discovery.OfflineAfter, c.Discovery.MaxDevices, o.Self...),
 		dns:      enrich.NewDNSCache(c.Enrich.DNSCache),
-		messages: make(chan message, 256), writes: make(chan *store.Batch, 4), inject: make(chan alerts.Alert, 16),
+		messages: make(chan message, 256), writes: make(chan write, 4), clears: make(chan chan<- error), ended: make(chan struct{}), inject: make(chan alerts.Alert, 16),
 		subs: map[chan alerts.Alert]bool{}, pending: newBatch(),
 	}
 	devs, err := o.Store.Devices(ctx)
@@ -197,6 +202,7 @@ func newBatch() *store.Batch {
 // Run captures until ctx is cancelled or the source ends, then drains every
 // stage in order so nothing already captured is lost.
 func (e *Engine) Run(ctx context.Context) error {
+	defer close(e.ended)
 	var workers, brain, writer sync.WaitGroup
 	for _, w := range e.workers {
 		workers.Go(w.run)
@@ -222,7 +228,7 @@ func (e *Engine) Run(ctx context.Context) error {
 // Observe feeds evidence from outside the packet path, such as active probes.
 func (e *Engine) Observe(ctx context.Context, s discovery.Sighting) {
 	select {
-	case e.messages <- message{now: s.Time, sightings: []discovery.Sighting{s}}:
+	case e.messages <- message{epoch: e.epoch.Load(), now: s.Time, sightings: []discovery.Sighting{s}}:
 	case <-ctx.Done():
 	}
 }
@@ -243,6 +249,9 @@ func (e *Engine) brain() {
 			if len(e.pending.Flows)+len(e.pending.Tops) >= flushEntries || e.content >= contentFlush {
 				e.flush()
 			}
+		case done := <-e.clears:
+			e.forget()
+			e.writes <- write{clear: done}
 		case a := <-e.inject:
 			e.pending.Alerts = append(e.pending.Alerts, a)
 		case now := <-tick.C:
@@ -257,7 +266,7 @@ func (e *Engine) brain() {
 				lastRetain = now
 				e.captures.expire(now)
 				if !e.opts.Replay {
-					e.writes <- nil // retention marker
+					e.writes <- write{}
 				}
 			}
 		}
@@ -289,6 +298,9 @@ func (e *Engine) handle(m *message) {
 	}
 	for _, r := range m.resolvers {
 		e.rules.LearnResolver(r)
+	}
+	if m.epoch != e.epoch.Load() {
+		return // from before everything was cleared
 	}
 	for _, s := range m.sightings {
 		for _, c := range e.registry.Observe(s) {
@@ -446,7 +458,7 @@ func (e *Engine) flush() {
 	if e.pending.Empty() {
 		return
 	}
-	e.writes <- e.pending
+	e.writes <- write{batch: e.pending}
 	e.pending, e.content = newBatch(), 0
 }
 
@@ -462,7 +474,13 @@ func (e *Engine) writer() {
 			e.log.Error("deleting old content failed", "err", err)
 		}
 	}
-	for b := range e.writes {
+	for w := range e.writes {
+		b := w.batch
+		if w.clear != nil {
+			_ = e.clearStore(ctx, w.clear)
+			saved = false
+			continue
+		}
 		if b == nil {
 			if err := e.opts.Store.Retain(ctx, time.Now(), e.opts.Config.Storage); err != nil {
 				e.log.Error("retention failed", "err", err)

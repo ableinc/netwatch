@@ -101,6 +101,7 @@ func (d *dispatcher) close() {
 
 // message carries what a worker learned from one batch to the brain.
 type message struct {
+	epoch     uint64 // see Engine.forget
 	now       time.Time
 	sightings []discovery.Sighting
 	exports   []flows.Export
@@ -132,6 +133,7 @@ type worker struct {
 	table   *flows.Table
 	kept    map[uint64]*kept // by flow; see keep.go
 	waiting int              // bytes held in kept
+	epoch   uint64           // see Engine.forget
 }
 
 func (w *worker) run() {
@@ -141,7 +143,7 @@ func (w *worker) run() {
 		select {
 		case b, ok := <-w.in:
 			if !ok {
-				w.mu.Lock()
+				w.lock()
 				w.table.Drain(w.export)
 				w.mu.Unlock()
 				w.flush()
@@ -152,7 +154,7 @@ func (w *worker) run() {
 			if w.e.opts.Replay {
 				continue // replay time comes from packets only
 			}
-			w.mu.Lock()
+			w.lock()
 			w.table.Sweep(now, w.export)
 			w.mu.Unlock()
 			w.flush()
@@ -160,8 +162,14 @@ func (w *worker) run() {
 	}
 }
 
-func (w *worker) batch(b *batch) {
+// lock precedes everything that adds to msg, which is empty at that point.
+func (w *worker) lock() {
 	w.mu.Lock()
+	w.msg.epoch = w.epoch
+}
+
+func (w *worker) batch(b *batch) {
+	w.lock()
 	for _, m := range b.pkts {
 		w.packet(b.buf[m.off:m.off+m.n], m)
 	}

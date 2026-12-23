@@ -127,6 +127,12 @@ Packets go to the `content` table rather than to files: they expire with one `DE
 and are written in the same batches as everything else. Packets are captured in full while the
 setting is on for any device, which costs some CPU and ring space.
 
+## Clearing data
+
+Most of what is stored is also in memory and would be written again. So the brain first resets the flow tables,
+registry and alert state, then queues the deletion behind the batches the writer still has. Workers may
+have sent results from before the reset; every message carries an epoch, and the brain drops those of an old one.
+
 ## Choices and trade-offs
 
 * **Own decoder on `x/sys/unix` rather than a gopacket fork.** `google/gopacket`

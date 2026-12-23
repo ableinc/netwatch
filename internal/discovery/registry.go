@@ -123,6 +123,20 @@ func (r *Registry) Load(devs []Device) {
 	r.setKeeping()
 }
 
+// Clear forgets every device, including what the user wrote about it.
+func (r *Registry) Clear() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	clear(r.byID)
+	clear(r.byIP)
+	clear(r.dirty)
+	clear(r.behind)
+	clear(r.claims)
+	clear(r.seen)
+	r.nSeen = 0
+	r.setKeeping()
+}
+
 // Keeping returns the ids of the devices whose plaintext is to be kept, or nil if
 // there are none. Every change of the setting results in a new pointer.
 func (r *Registry) Keeping() *[]string { return r.keeping.Load() }

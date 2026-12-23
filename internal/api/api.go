@@ -69,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 		"GET /api/v1/export":                    s.export,
 		"GET /api/v1/alerts":                    s.alerts,
 		"POST /api/v1/alerts/{id}/ack":          s.ackAlert,
+		"DELETE /api/v1/data":                   s.clearData,
 		"GET /api/v1/settings":                  s.settings,
 		"PUT /api/v1/settings/alerts":           s.setRules,
 		"GET /api/v1/captures":                  s.captures,
@@ -307,6 +308,10 @@ func (s *Server) ackAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reply(w, map[string]bool{"ok": true}, err)
+}
+
+func (s *Server) clearData(w http.ResponseWriter, r *http.Request) {
+	s.reply(w, map[string]bool{"ok": true}, s.engine.Clear(r.Context()))
 }
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {

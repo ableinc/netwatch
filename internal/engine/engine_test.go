@@ -602,6 +602,81 @@ func TestRecordingPreferredOverKept(t *testing.T) {
 	})
 }
 
+func TestClear(t *testing.T) {
+	src := &feed{make(chan []byte)}
+	e := newEngine(t, src, false, func(o *Options) {
+		if err := o.Store.PutSetting(t.Context(), startedKey, time.Now().AddDate(-1, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = e.Run(ctx) })
+	stop := sync.OnceFunc(func() { cancel(); wg.Wait() })
+	defer stop()
+	web := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}
+	st, id := e.Store(), tp.Laptop.MAC.String()
+	if err := e.SetRules(ctx, alerts.Rules{Disabled: []string{"new_asn"}, CooldownSec: 7, UploadMinBytes: 1, UploadFactor: 2}); err != nil {
+		t.Fatal(err)
+	}
+	src.ch <- tp.UDP(tp.Laptop, web, 40001, 514, []byte("one"))
+	src.ch <- tp.UDP(tp.Camera, web, 40002, 514, []byte("two"))
+	eventually(t, "stored devices and alerts", func() bool {
+		return len(must(st.Devices(ctx))) == 2 && len(must(st.Alerts(ctx, "", false, 10))) == 2
+	})
+	if _, err := e.EditDevice(id, discovery.Meta{Label: new("mine"), KeepContent: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Clear(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, a := must(st.Devices(ctx)), must(st.Alerts(ctx, "", false, 10)); len(d)+len(a) != 0 {
+		t.Errorf("left in the database: %+v %+v", d, a)
+	}
+	if s := e.Status(); s.Devices != 0 || s.Flows != 0 || len(s.Plaintext.Devices) != 0 {
+		t.Errorf("left in memory: %+v", s)
+	}
+	// What is still there comes back at once, without its past and without alerts.
+	src.ch <- tp.UDP(tp.Laptop, web, 40001, 514, []byte("three"))
+	eventually(t, "device", func() bool { return len(must(st.Devices(ctx))) > 0 })
+	if d, ok := e.Registry().Get(id); !ok || d.Label != "" || d.KeepContent {
+		t.Errorf("device after clearing: %+v", d)
+	}
+	stop()
+	bg := context.Background()
+	if fl := must(st.Flows(bg, store.FlowQuery{})); len(fl) != 1 || fl[0].PktsOut != 1 {
+		t.Errorf("flows after clearing: %+v", fl)
+	}
+	if a := must(st.Alerts(bg, "", false, 10)); len(a) != 0 {
+		t.Errorf("alerts after clearing: %+v", a)
+	}
+	var started time.Time
+	if ok, err := st.Setting(bg, startedKey, &started); !ok || err != nil || time.Since(started) > time.Minute {
+		t.Errorf("start %v %v %v", started, ok, err)
+	}
+	var rules alerts.Rules
+	if ok, err := st.Setting(bg, rulesKey, &rules); !ok || err != nil || rules.CooldownSec != 7 {
+		t.Errorf("rules %+v %v %v", rules, ok, err)
+	}
+	if err := e.Clear(bg); err != nil || len(must(st.Devices(bg)))+e.Status().Devices != 0 { // as after reading a file
+		t.Errorf("clearing after the run: %v", err)
+	}
+}
+
+// Results that were on their way when everything was cleared must not come back.
+func TestClearDropsOlderMessages(t *testing.T) {
+	e := newEngine(t, &feed{}, false, nil)
+	old := message{epoch: e.epoch.Load(), now: time.Now(), sightings: []discovery.Sighting{{Time: time.Now(), Source: "arp", MAC: tp.Laptop.MAC, IP: tp.Laptop.IP}}}
+	e.forget()
+	if e.handle(&old); len(e.registry.List()) != 0 {
+		t.Error("an old message was used")
+	}
+	old.epoch = e.epoch.Load()
+	if e.handle(&old); len(e.registry.List()) != 1 {
+		t.Error("a new message was dropped")
+	}
+}
+
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)

@@ -168,6 +168,27 @@ func TestEndpoints(t *testing.T) {
 	}
 }
 
+func TestClearData(t *testing.T) {
+	_, h := server(t)
+	if w := do(h, "DELETE", "/api/v1/data", "", header("Sec-Fetch-Site", "cross-site")); w.Code != 403 {
+		t.Errorf("cross-site: %d", w.Code)
+	}
+	if w := do(h, "DELETE", "/api/v1/data", "", func(r *http.Request) { r.Header.Del("Authorization") }); w.Code != 401 {
+		t.Errorf("without a token: %d", w.Code)
+	}
+	if w := do(h, "GET", "/api/v1/devices", ""); !strings.Contains(w.Body.String(), "anna-macbook") {
+		t.Error("cleared by a refused request")
+	}
+	if w := do(h, "DELETE", "/api/v1/data", ""); w.Code != 200 {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	for _, p := range []string{"devices", "alerts", "flows?range=17000h"} {
+		if w := do(h, "GET", "/api/v1/"+p, ""); w.Body.String() != "[]" {
+			t.Errorf("%s: %s", p, w.Body)
+		}
+	}
+}
+
 func TestFlowContent(t *testing.T) {
 	s, h := server(t)
 	fl, err := s.engine.Store().Flows(t.Context(), store.FlowQuery{Filter: flows.Filter{Text: "cam.example.cn", App: "http"}})

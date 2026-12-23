@@ -24,7 +24,8 @@ people on your network, and check what the law requires where you are.
 
 Files are created with mode 0600 in a 0700 directory. They are **not encrypted**;
 use disk encryption if that matters. Deleted rows are overwritten in the database, but copies
-can remain for a while in its `-wal` file, and on the disk itself.
+can remain for a while in its `-wal` file, and on the disk itself. *Clear data* in the UI deletes
+everything in the table above that is in `netwatch.db`, and shrinks the file; recordings stay.
 
 Packets are inspected in memory. The plaintext check looks for passwords, tokens
 and card numbers in the first packets of unencrypted connections and records only

@@ -654,6 +654,37 @@ func (s *Store) PutSetting(ctx context.Context, key string, v any) error {
 	return err
 }
 
+// Clear deletes all monitoring data and the given settings. Other settings stay.
+func (s *Store) Clear(ctx context.Context, settings ...string) error {
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // does nothing after a commit
+	for _, t := range []string{"devices", "flows", "rollups", "tops", "destinations", "alerts", "learned", "content"} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
+			return err
+		}
+	}
+	for _, k := range settings {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key=?", k); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Compact returns unused space to the file system and empties the write-ahead
+// log, which still has deleted data.
+func (s *Store) Compact(ctx context.Context) error {
+	for _, q := range []string{"VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err := s.w.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Retain deletes data older than the configured limits.
 func (s *Store) Retain(ctx context.Context, now time.Time, c config.Storage) error {
 	ago := func(days int) time.Time { return now.AddDate(0, 0, -days) }

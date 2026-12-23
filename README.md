@@ -360,6 +360,13 @@ plaintext:
   keep: 24h
 ```
 
+## Clearing data
+
+*Clear data* on the Devices and Flows pages deletes everything netwatch has stored about your network, after
+asking for confirmation: all devices with their labels and notes, flows, totals, kept content and
+alerts. netwatch then starts over as on a new network, so devices reappear without "new device"
+alerts and get a new learning period. Alert rules and recordings (`pcap/`) stay. This cannot be undone.
+
 ## Limitations
 
 - Flow content is limited to 1 MB per flow; the recording has the rest. HTTP/2 and brotli or zstd
