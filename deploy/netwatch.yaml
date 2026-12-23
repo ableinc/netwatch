@@ -31,6 +31,12 @@ mode: endpoint
 # storage:
 #   flow_days: 7
 
+# plaintext:             # limits for devices where you turn on "Keep plaintext"
+#   enabled: true        # false: cannot be turned on for any device
+#   flow_bytes: 65536    # of each flow
+#   max_bytes: 200000000 # of all flows together; the oldest go first
+#   keep: 24h
+
 # web:
 #   listen: 127.0.0.1:8080
 #   metrics: false

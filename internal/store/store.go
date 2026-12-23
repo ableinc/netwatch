@@ -72,6 +72,11 @@ var migrations = []string{
 		SELECT client_dev, iif(domain='', server, domain) AS dest, country, as_org, max(last) FROM flows
 		WHERE direction='outbound' AND (country<>'' OR as_org<>'') GROUP BY 1, 2
 	) AS f WHERE f.client_dev=destinations.device AND f.dest=destinations.dest;`,
+	// Packets of plaintext flows, for devices where that is turned on.
+	`CREATE TABLE content (
+		id INTEGER PRIMARY KEY, flow INTEGER NOT NULL, ts INTEGER NOT NULL, flags INTEGER NOT NULL, seq INTEGER NOT NULL, len INTEGER NOT NULL, data BLOB NOT NULL
+	);
+	CREATE INDEX content_flow ON content(flow);`,
 }
 
 // Store is the database handle.
@@ -86,7 +91,7 @@ func dsn(path string, opts ...string) string {
 
 // Open opens or creates the database and applies migrations.
 func Open(ctx context.Context, path string) (*Store, error) {
-	pragmas := []string{"_pragma=busy_timeout(5000)", "_pragma=journal_mode(WAL)", "_pragma=synchronous(NORMAL)", "_txlock=immediate"}
+	pragmas := []string{"_pragma=busy_timeout(5000)", "_pragma=journal_mode(WAL)", "_pragma=synchronous(NORMAL)", "_pragma=secure_delete(ON)", "_txlock=immediate"}
 	w, err := sql.Open("sqlite", dsn(path, pragmas...))
 	if err != nil {
 		return nil, err
@@ -207,6 +212,7 @@ type Batch struct {
 	Dests   map[DestKey]Contact
 	Alerts  []alerts.Alert // IDs are filled in
 	Learned []alerts.Learned
+	Content []Packet
 	Moves   []Move // applied last
 }
 
@@ -221,7 +227,7 @@ type Move struct {
 
 // Empty reports whether there is nothing to write.
 func (b *Batch) Empty() bool {
-	return len(b.Devices)+len(b.Flows)+len(b.Rollups)+len(b.Tops)+len(b.Dests)+len(b.Alerts)+len(b.Learned)+len(b.Moves) == 0
+	return len(b.Devices)+len(b.Flows)+len(b.Rollups)+len(b.Tops)+len(b.Dests)+len(b.Alerts)+len(b.Learned)+len(b.Content)+len(b.Moves) == 0
 }
 
 const flowCols = `id, start, last, client_dev, server_dev, client, server, client_port, server_port, transport, direction, app, domain, domain_src,
@@ -331,6 +337,17 @@ func (s *Store) Write(ctx context.Context, b *Batch) (err error) {
 	if err = each(len(b.Learned), `INSERT OR IGNORE INTO learned VALUES (?,?,?)`, func(x exec) error {
 		for _, l := range b.Learned {
 			if _, err := x(l.Device, l.Kind, l.Key); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err = each(len(b.Content), `INSERT INTO content (flow, ts, flags, seq, len, data) VALUES (?,?,?,?,?,?)`, func(x exec) error {
+		for i := range b.Content {
+			p := &b.Content[i]
+			if _, err := x(int64(p.Flow), p.Time.UnixMicro(), p.flags(), p.Seq, p.Len, append([]byte{}, p.Data...)); err != nil {
 				return err
 			}
 		}

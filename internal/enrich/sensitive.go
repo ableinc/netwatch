@@ -61,9 +61,16 @@ func textual(b []byte) bool {
 
 // hasCard looks for a 15- or 16-digit number with a card network prefix and a
 // valid check digit, allowing single spaces or dashes between digits.
-func hasCard(b []byte) bool {
+func hasCard(b []byte) (found bool) {
+	eachCard(b, func(int, int) bool { found = true; return false })
+	return found
+}
+
+// eachCard calls fn with the position of each card number until it returns false.
+func eachCard(b []byte, fn func(start, end int) bool) {
 	var d [17]byte
 	n, sep := 0, false
+	start, end := 0, 0
 	for i := 0; i <= len(b); i++ {
 		c := byte(0)
 		if i < len(b) {
@@ -71,6 +78,10 @@ func hasCard(b []byte) bool {
 		}
 		switch {
 		case c >= '0' && c <= '9':
+			if n == 0 {
+				start = i
+			}
+			end = i + 1
 			if n < len(d) {
 				d[n] = c - '0'
 				n++
@@ -80,14 +91,13 @@ func hasCard(b []byte) bool {
 			sep = true
 		default:
 			if (n == 16 && (d[0] == 4 || d[0] == 5 || d[0] == 6 || d[0] == 2)) || (n == 15 && d[0] == 3) {
-				if luhn(d[:n]) {
-					return true
+				if luhn(d[:n]) && !fn(start, end) {
+					return
 				}
 			}
 			n, sep = 0, false
 		}
 	}
-	return false
 }
 
 func luhn(d []byte) bool {

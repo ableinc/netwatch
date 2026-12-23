@@ -198,9 +198,13 @@ func (s *Server) editDevice(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &m) {
 		return
 	}
-	d, err := s.engine.Registry().Edit(r.PathValue("id"), m)
+	d, err := s.engine.EditDevice(r.PathValue("id"), m)
 	if errors.Is(err, discovery.ErrNotFound) {
 		fail(w, http.StatusNotFound, "no such device")
+		return
+	}
+	if errors.Is(err, engine.ErrPlaintextDisabled) {
+		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.reply(w, d, err)

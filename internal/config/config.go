@@ -42,6 +42,7 @@ type Config struct {
 	Storage   Storage   `yaml:"storage"`
 	Web       Web       `yaml:"web"`
 	Pcap      Pcap      `yaml:"pcap"`
+	Plaintext Plaintext `yaml:"plaintext"`
 	Conntrack Conntrack `yaml:"conntrack"`
 	Process   Process   `yaml:"process"`
 }
@@ -127,6 +128,15 @@ type Pcap struct {
 	KeepDays    int           `yaml:"keep_days"` // payload files are deleted after this
 }
 
+// Plaintext limits what is kept of unencrypted flows. Nothing is, unless it is
+// turned on for a device while netwatch runs.
+type Plaintext struct {
+	Enabled   bool          `yaml:"enabled"`    // false: cannot be turned on for any device
+	FlowBytes int           `yaml:"flow_bytes"` // of each flow
+	MaxBytes  int64         `yaml:"max_bytes"`  // of all flows; the oldest are deleted first
+	Keep      time.Duration `yaml:"keep"`
+}
+
 type Conntrack struct {
 	Enabled  bool          `yaml:"enabled"` // only used in gateway mode
 	Interval time.Duration `yaml:"interval"`
@@ -155,6 +165,7 @@ func Default() Config {
 		Storage:   Storage{FlowDays: 7, MinuteDays: 7, HourDays: 90, DayDays: 730, AlertDays: 90},
 		Web:       Web{Enabled: true, Listen: "127.0.0.1:8080"},
 		Pcap:      Pcap{Enabled: true, MaxDuration: 10 * time.Minute, MaxBytes: 100e6, KeepDays: 7},
+		Plaintext: Plaintext{Enabled: true, FlowBytes: 64 << 10, MaxBytes: 200e6, Keep: 24 * time.Hour},
 		Conntrack: Conntrack{Enabled: true, Interval: 5 * time.Second},
 		Process:   Process{Enabled: true},
 	}
@@ -330,12 +341,14 @@ func (c *Config) Validate() error {
 		name string
 		v    time.Duration
 	}{{"flows.idle_timeout", c.Flows.IdleTimeout}, {"flows.tcp_idle_timeout", c.Flows.TCPIdle}, {"flows.active_timeout", c.Flows.ActiveTimeout},
-		{"discovery.offline_after", c.Discovery.OfflineAfter}, {"conntrack.interval", c.Conntrack.Interval}, {"pcap.max_duration", c.Pcap.MaxDuration}} {
+		{"discovery.offline_after", c.Discovery.OfflineAfter}, {"conntrack.interval", c.Conntrack.Interval}, {"pcap.max_duration", c.Pcap.MaxDuration}, {"plaintext.keep", c.Plaintext.Keep}} {
 		bad(d.v >= time.Second, "%s: must be at least 1s", d.name)
 	}
 	bad(c.Alerts.Learning >= 0 && c.Alerts.Cooldown >= 0, "alerts: durations must not be negative")
 	bad(c.Alerts.Upload.Factor >= 1 && c.Alerts.Upload.MinBytes > 0, "alerts.upload_spike: factor must be >= 1 and min_bytes_per_minute > 0")
 	bad(c.Pcap.MaxBytes >= 1<<10, "pcap.max_bytes: must be at least 1024")
+	bad(c.Plaintext.FlowBytes >= 1<<10 && c.Plaintext.FlowBytes <= 1<<20, "plaintext.flow_bytes: must be 1024-1048576")
+	bad(c.Plaintext.MaxBytes >= 1<<20, "plaintext.max_bytes: must be at least 1048576")
 	for name, d := range map[string]int{"flow_days": c.Storage.FlowDays, "minute_days": c.Storage.MinuteDays, "hour_days": c.Storage.HourDays, "day_days": c.Storage.DayDays, "alert_days": c.Storage.AlertDays, "pcap keep_days": c.Pcap.KeepDays} {
 		bad(d >= 1, "retention: %s must be at least 1", name)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/ableinc/netwatch/internal/discovery"
 	"github.com/ableinc/netwatch/internal/enrich"
 	"github.com/ableinc/netwatch/internal/flows"
+	"github.com/ableinc/netwatch/internal/store"
 )
 
 const (
@@ -105,10 +106,11 @@ type message struct {
 	exports   []flows.Export
 	resolvers []netip.Addr
 	prefixes  []netip.Prefix
+	content   []store.Packet
 }
 
 func (m *message) empty() bool {
-	return len(m.sightings)+len(m.exports)+len(m.resolvers)+len(m.prefixes) == 0
+	return len(m.sightings)+len(m.exports)+len(m.resolvers)+len(m.prefixes)+len(m.content) == 0
 }
 
 type touchKey struct {
@@ -126,8 +128,10 @@ type worker struct {
 	pkt     decode.Packet
 	sweep   time.Time
 
-	mu    sync.Mutex // guards table
-	table *flows.Table
+	mu      sync.Mutex // guards what follows
+	table   *flows.Table
+	kept    map[uint64]*kept // by flow; see keep.go
+	waiting int              // bytes held in kept
 }
 
 func (w *worker) run() {
@@ -175,7 +179,12 @@ func (w *worker) flush() {
 	}
 }
 
-func (w *worker) export(x flows.Export) { w.msg.exports = append(w.msg.exports, x) }
+func (w *worker) export(x flows.Export) {
+	w.msg.exports = append(w.msg.exports, x)
+	if x.Final {
+		w.unkeep(x.ID)
+	}
+}
 
 func (w *worker) sight(s discovery.Sighting) { w.msg.sightings = append(w.msg.sightings, s) }
 
@@ -230,6 +239,7 @@ func (w *worker) packet(data []byte, m meta) {
 	}
 	if !p.Fragment {
 		enrich.Inspect(f, p, fromClient)
+		w.keep(f, p, fromClient)
 	}
 	if w.e.opts.Replay && p.Time.Sub(w.sweep) >= time.Second {
 		w.sweep = p.Time

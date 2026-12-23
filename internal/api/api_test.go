@@ -140,6 +140,7 @@ func TestEndpoints(t *testing.T) {
 		{"GET", "/api/v1/devices/" + url.PathEscape(tp.Extender.MAC.String()+"@"+tp.TV.IP.String()), "", 200, `"via":"` + tp.Extender.MAC.String()},
 		{"PATCH", "/api/v1/devices/" + laptop, `{"mac":"x"}`, 400, "invalid"},
 		{"PATCH", "/api/v1/devices/nope", `{}`, 404, ""},
+		{"PATCH", "/api/v1/devices/" + laptop, `{"keep_content":true}`, 400, "plaintext"}, // a file is being read
 		{"GET", "/api/v1/devices/" + laptop + "/bandwidth?range=17000h", "", 200, `"granularity":"d"`},
 		{"GET", "/api/v1/devices/" + laptop + "/top?range=17000h", "", 200, "www.example.com"},
 		{"GET", "/api/v1/devices/" + laptop + "/destinations", "", 200, "video.example.org"},

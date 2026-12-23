@@ -5,7 +5,7 @@ kind of data they send. One static Linux binary with a web UI, a CLI and an
 embedded database. No libpcap, no agents, no cloud.
 
 > Only use netwatch on networks you own or are authorized to monitor. It stores
-> metadata, not content, unless you explicitly record a device. See
+> metadata, not content, unless you explicitly record a device or keep its plaintext. See
 > [SECURITY.md](SECURITY.md).
 
 ![Device list with online status, addresses and types, above a chart of internet traffic](screenshots/devices.png)
@@ -322,8 +322,8 @@ are usually pcapng; convert them first with `editcap -F pcap in.pcapng out.pcap`
 
 ## Seeing the content of a flow
 
-Click a flow on the Flows page (or on a device's page) for its details and, **if it was recorded**,
-its content. HTTP/1 requests and responses are shown with headers and bodies, chunked and gzip or
+Click a flow on the Flows page (or on a device's page) for its details and, **if it was recorded
+or kept**, its content. HTTP/1 requests and responses are shown with headers and bodies, chunked and gzip or
 deflate bodies decoded; "Show as sent" and other protocols show each side's data as text, or
 as bytes if it is not text.
 
@@ -337,6 +337,28 @@ runs, so past traffic cannot be recovered:
 
 Encrypted flows, which is most traffic today, stay unreadable: netwatch does not break
 encryption. With `--read`, content comes from the file being read.
+
+### Keeping plaintext without recording
+
+To see the content of unencrypted flows you did not expect, turn on **Keep plaintext** on the page of a device
+(or of one of its flows). It is off by default and set per device. From then on netwatch keeps the
+first 64 KB of each of its flows that is known to be plaintext, for 24 hours. Encrypted flows and flows whose
+protection is unknown are not kept.
+
+- A notice on every page names the devices it is on for. Turning it on logs an alert.
+- Passwords, tokens, cookies and card numbers are replaced with asterisks **where netwatch
+  recognizes them**. It cannot find all of them, so only use this on devices you are authorized to
+  monitor. See [SECURITY.md](SECURITY.md).
+- Packets are captured in full while it is on, which takes more CPU on busy networks. If the
+  status line reports dropped packets, turn it off or raise `capture.blocks`.
+
+```yaml
+plaintext:
+  enabled: true          # false: cannot be turned on for any device
+  flow_bytes: 65536      # of each flow
+  max_bytes: 200000000   # of all flows together; the oldest are deleted first
+  keep: 24h
+```
 
 ## Limitations
 

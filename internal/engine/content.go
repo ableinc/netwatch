@@ -29,6 +29,7 @@ type FlowContent struct {
 	Flow flows.Record `json:"flow"`
 	*content.Conversation
 	Recordings []string `json:"recordings"` // ids of those with packets of the flow
+	Kept       bool     `json:"kept"`       // some of it was kept because that is on for a device
 }
 
 // Flow finds a tracked or stored flow.
@@ -51,8 +52,8 @@ func (e *Engine) Flow(ctx context.Context, id uint64) (flows.Record, bool, error
 	return e.opts.Store.Flow(ctx, id)
 }
 
-// FlowContent rebuilds the content of a flow from payload recordings, and from
-// the file being replayed if there is one. Nothing else holds any.
+// FlowContent rebuilds the content of a flow from payload recordings, from what
+// was kept of it, and from the file being replayed if there is one.
 func (e *Engine) FlowContent(ctx context.Context, id uint64) (*FlowContent, bool, error) {
 	f, ok, err := e.Flow(ctx, id)
 	if err != nil || !ok {
@@ -88,6 +89,18 @@ func (e *Engine) FlowContent(ctx context.Context, id uint64) (*FlowContent, bool
 			out.Recordings = append(out.Recordings, r.ID)
 		}
 	}
+	keptAll := true
+	if !e.opts.Replay {
+		ps, err := e.opts.Store.Content(ctx, id)
+		if err != nil {
+			return nil, true, err
+		}
+		for _, p := range ps { // after the recordings, which are preferred
+			c.packets = append(c.packets, collected{Packet: p.Packet})
+			keptAll = keptAll && !p.Last
+		}
+		out.Kept = len(ps) > 0
+	}
 	if e.opts.ReplayFile != "" {
 		if err := c.read(ctx, e.opts.ReplayFile); err != nil {
 			e.log.Warn("reading the replayed file", "err", err)
@@ -100,7 +113,7 @@ func (e *Engine) FlowContent(ctx context.Context, id uint64) (*FlowContent, bool
 	if len(c.packets) > 0 && c.packets[0].Time.After(f.Start.Add(2*time.Millisecond)) {
 		out.Midway = true
 	}
-	out.Truncated = out.Truncated || c.full || ctx.Err() != nil
+	out.Truncated = out.Truncated || c.full || !keptAll && len(out.Recordings) == 0 || ctx.Err() != nil
 	return out, true, nil
 }
 
@@ -120,7 +133,7 @@ type collector struct {
 
 type collected struct {
 	content.Packet
-	file int
+	file int // 0: not from a file but kept, with secrets masked
 }
 
 func (c *collector) read(ctx context.Context, path string) error {
@@ -171,7 +184,7 @@ func (c *collector) Frame(f capture.Frame) {
 func (c *collector) Flush() {}
 
 // sorted returns the packets by time. Both ends of a flow may have been
-// recorded, each into its own file.
+// recorded, each into its own file, and it may have been kept as well.
 func (c *collector) sorted() []content.Packet {
 	slices.SortStableFunc(c.packets, func(a, b collected) int { return a.Time.Compare(b.Time) })
 	var out []content.Packet
@@ -179,7 +192,7 @@ func (c *collector) sorted() []content.Packet {
 		dup := false
 		for j := i - 1; j >= 0 && !dup && c.packets[j].Time.Equal(p.Time); j-- {
 			q := c.packets[j]
-			dup = q.file != p.file && q.FromClient == p.FromClient && q.Seq == p.Seq && q.Len == p.Len && bytes.Equal(q.Data, p.Data)
+			dup = q.file != p.file && q.FromClient == p.FromClient && q.Seq == p.Seq && q.Len == p.Len && (p.file == 0 || bytes.Equal(q.Data, p.Data))
 		}
 		if !dup {
 			out = append(out, p.Packet)

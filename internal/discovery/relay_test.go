@@ -219,7 +219,7 @@ func TestDHCPRevealsClientBehindRelay(t *testing.T) {
 	l.mdns(ext, "ext", "_mywifiext._tcp")
 	l.arp(tv)
 	label := "TV in the den"
-	if _, err := l.r.Edit(tvID, Meta{Label: &label}); err != nil {
+	if _, err := l.r.Edit(tvID, Meta{Label: &label, KeepContent: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	// The TV restarts. Its request shows its MAC, but is not trusted until the
@@ -232,6 +232,9 @@ func TestDHCPRevealsClientBehindRelay(t *testing.T) {
 		t.Errorf("changes %+v", got)
 	}
 	d := l.want(tabID, "192.168.1.61")
+	if k := l.r.Keeping(); !d.KeepContent || k == nil || !slices.Equal(*k, []string{tabID}) {
+		t.Errorf("keeping plaintext of %v", k)
+	}
 	if d.Label != label || d.Via != extID || d.MAC != tabID || !d.FirstSeen.Equal(t0.Add(2*time.Second)) {
 		t.Errorf("merged: %+v", d)
 	}

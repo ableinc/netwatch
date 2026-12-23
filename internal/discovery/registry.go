@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ableinc/netwatch/internal/decode"
@@ -79,6 +80,8 @@ type Registry struct {
 	dirty  map[string]bool
 	denied uint64
 
+	keeping atomic.Pointer[[]string] // see Keeping
+
 	// See relay.go. Keys hold the id of the MAC that sends the frames.
 	behind map[relayed]string // devices behind relays
 	claims map[relayed]claim  // addresses requested over DHCP
@@ -117,6 +120,26 @@ func (r *Registry) Load(devs []Device) {
 			}
 		}
 	}
+	r.setKeeping()
+}
+
+// Keeping returns the ids of the devices whose plaintext is to be kept, or nil if
+// there are none. Every change of the setting results in a new pointer.
+func (r *Registry) Keeping() *[]string { return r.keeping.Load() }
+
+// setKeeping must follow every change of a device's KeepContent.
+func (r *Registry) setKeeping() {
+	var ids []string
+	for id, d := range r.byID {
+		if d.KeepContent {
+			ids = append(ids, id)
+		}
+	}
+	if slices.Sort(ids); ids == nil {
+		r.keeping.Store(nil)
+		return
+	}
+	r.keeping.Store(&ids)
 }
 
 // Observe merges a sighting and returns the resulting changes.
@@ -310,7 +333,7 @@ func (r *Registry) evict() bool {
 		relays[d.Via] = true
 	}
 	for _, d := range r.byID {
-		if !relays[d.ID] && d.Label == "" && d.Notes == "" && !d.Known && !d.Self && !d.Online && (old == nil || d.LastSeen.Before(old.LastSeen)) {
+		if !relays[d.ID] && d.Label == "" && d.Notes == "" && !d.Known && !d.KeepContent && !d.Self && !d.Online && (old == nil || d.LastSeen.Before(old.LastSeen)) {
 			old = d
 		}
 	}
@@ -403,6 +426,8 @@ type Meta struct {
 	Label *string `json:"label"`
 	Notes *string `json:"notes"`
 	Known *bool   `json:"known"`
+
+	KeepContent *bool `json:"keep_content"`
 }
 
 // Edit applies user edits and returns the updated device.
@@ -422,6 +447,10 @@ func (r *Registry) Edit(id string, m Meta) (Device, error) {
 	}
 	if m.Known != nil {
 		d.Known = *m.Known
+	}
+	if m.KeepContent != nil {
+		d.KeepContent = *m.KeepContent
+		r.setKeeping()
 	}
 	r.dirty[id] = true
 	return d.clone(), nil

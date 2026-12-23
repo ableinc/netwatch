@@ -2,7 +2,8 @@
 
 netwatch is one static Linux binary that answers three questions about a network
 you own: which devices are present, who they talk to, and how much and what kind
-of data they exchange. It is passive by default and stores metadata, not payload.
+of data they exchange. It is passive by default and stores metadata, not payload, unless
+the user asks for the content of a device.
 
 ## Architecture
 
@@ -113,6 +114,18 @@ What alerts consider normal is copied, so a split does not raise a burst of them
 
 SQLite runs in WAL mode. Migrations are numbered SQL steps applied in a
 transaction and recorded in `schema_migrations`.
+
+## Keeping plaintext
+
+Off unless the user turns it on for a device. Workers then copy the start of its flows
+(`internal/engine/keep.go`). Whether a flow is plaintext is often known only after a few packets, so
+until then the copies wait in memory, within a limit; those of encrypted flows are dropped, and so are those of
+flows that are still unknown when inspection ends. Known secrets are overwritten in place before anything
+leaves the worker. That keeps lengths, so TCP reassembly and HTTP parsing work on the result.
+
+Packets go to the `content` table rather than to files: they expire with one `DELETE`,
+and are written in the same batches as everything else. Packets are captured in full while the
+setting is on for any device, which costs some CPU and ring space.
 
 ## Choices and trade-offs
 

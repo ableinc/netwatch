@@ -87,6 +87,7 @@ type Engine struct {
 	writes   chan *store.Batch
 	inject   chan alerts.Alert
 	captures *captureManager
+	snaplen  snaplen
 	started  time.Time
 
 	stats struct {
@@ -98,6 +99,7 @@ type Engine struct {
 
 	// Owned by the brain goroutine.
 	pending *store.Batch
+	content int // bytes of content in pending
 	now     time.Time
 	ticked  time.Time
 	reading chan struct{} // limits concurrent reads of recordings
@@ -167,10 +169,12 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 		n = 1 // keeps results in capture order
 	}
 	for range n {
-		e.workers = append(e.workers, &worker{e: e, in: make(chan *batch, c.Capture.Queue), link: o.Source.LinkType(), touched: map[touchKey]time.Time{},
+		e.workers = append(e.workers, &worker{e: e, in: make(chan *batch, c.Capture.Queue), link: o.Source.LinkType(), touched: map[touchKey]time.Time{}, kept: map[uint64]*kept{},
 			table: flows.NewTable(flows.Config{Max: max(c.Flows.Max/n, 1), IdleTimeout: c.Flows.IdleTimeout, TCPIdle: c.Flows.TCPIdle, ActiveTimeout: c.Flows.ActiveTimeout})})
 	}
-	e.captures = &captureManager{dir: filepath.Join(c.StateDir, "pcap"), cfg: c.Pcap, belongs: e.belongs, link: o.Source.LinkType(), log: o.Log, snaplen: func(full bool) {
+	e.captures = &captureManager{dir: filepath.Join(c.StateDir, "pcap"), cfg: c.Pcap, belongs: e.belongs, link: o.Source.LinkType(), log: o.Log,
+		snaplen: func(full bool) { e.snaplen.want(&e.snaplen.recording, full) }}
+	e.snaplen.set = func(full bool) {
 		s, ok := o.Source.(interface{ SetSnaplen(int) error })
 		if !ok {
 			return
@@ -182,7 +186,7 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 		if err := s.SetSnaplen(n); err != nil {
 			o.Log.Warn("changing snap length", "err", err)
 		}
-	}}
+	}
 	return e, nil
 }
 
@@ -228,6 +232,7 @@ func (e *Engine) brain() {
 	defer tick.Stop()
 	var lastFlush, lastRetain time.Time
 	for {
+		e.snaplen.want(&e.snaplen.keeping, e.keeping() != nil)
 		select {
 		case m, ok := <-e.messages:
 			if !ok {
@@ -235,7 +240,7 @@ func (e *Engine) brain() {
 				return
 			}
 			e.handle(&m)
-			if len(e.pending.Flows)+len(e.pending.Tops) >= flushEntries {
+			if len(e.pending.Flows)+len(e.pending.Tops) >= flushEntries || e.content >= contentFlush {
 				e.flush()
 			}
 		case a := <-e.inject:
@@ -305,6 +310,10 @@ func (e *Engine) handle(m *message) {
 			e.flush() // what follows may use the old id for another device
 		}
 	}
+	for i := range m.content {
+		e.content += len(m.content[i].Data)
+	}
+	e.pending.Content = append(e.pending.Content, m.content...)
 	for i := range m.exports {
 		e.flow(&m.exports[i])
 	}
@@ -438,7 +447,7 @@ func (e *Engine) flush() {
 		return
 	}
 	e.writes <- e.pending
-	e.pending = newBatch()
+	e.pending, e.content = newBatch(), 0
 }
 
 // writer is the only goroutine that writes monitoring data. It finishes queued
@@ -446,11 +455,19 @@ func (e *Engine) flush() {
 func (e *Engine) writer() {
 	ctx := context.Background()
 	saved := false
+	limit, added := e.opts.Config.Plaintext, int64(0)
+	trim := func() {
+		added = 0
+		if err := e.opts.Store.TrimContent(ctx, time.Now(), limit); err != nil {
+			e.log.Error("deleting old content failed", "err", err)
+		}
+	}
 	for b := range e.writes {
 		if b == nil {
 			if err := e.opts.Store.Retain(ctx, time.Now(), e.opts.Config.Storage); err != nil {
 				e.log.Error("retention failed", "err", err)
 			}
+			trim()
 			continue
 		}
 		if s := e.rules.Started(); !saved && !s.IsZero() {
@@ -461,6 +478,12 @@ func (e *Engine) writer() {
 			e.stats.writeErrors.Add(1)
 			e.log.Error("writing to the database", "err", err)
 			continue
+		}
+		for i := range b.Content {
+			added += int64(len(b.Content[i].Data))
+		}
+		if added > limit.MaxBytes/20 {
+			trim()
 		}
 		for _, a := range b.Alerts {
 			e.log.Info("alert", "kind", a.Kind, "severity", a.Severity, "title", a.Title)
@@ -569,12 +592,8 @@ func (e *Engine) StartCapture(device string, d time.Duration) (Capture, error) {
 	if err != nil {
 		return c, err
 	}
-	a := alerts.Alert{Time: time.Now(), Kind: "payload_capture", Severity: alerts.Warning, Device: device,
-		Title: "Payload capture started for " + dev.DisplayName(), Detail: fmt.Sprintf("Full packet contents are written to %s for %s.", c.File, d)}
-	select {
-	case e.inject <- a:
-	default:
-	}
+	e.raise(alerts.Alert{Time: time.Now(), Kind: "payload_capture", Severity: alerts.Warning, Device: device,
+		Title: "Payload capture started for " + dev.DisplayName(), Detail: fmt.Sprintf("Full packet contents are written to %s for %s.", c.File, d)})
 	return c, nil
 }
 
@@ -628,6 +647,8 @@ type Status struct {
 	DNSCache      int       `json:"dns_cache"`
 	LocalNets     []string  `json:"local_nets"`
 	Capturing     []Capture `json:"capturing"`
+
+	Plaintext *Plaintext `json:"plaintext,omitzero"` // nil if it cannot be kept
 }
 
 // Status returns current counters.
@@ -635,7 +656,7 @@ func (e *Engine) Status() Status {
 	s := Status{Mode: e.opts.Config.Mode, Interface: e.opts.Config.Interface, Replay: e.opts.Replay, Started: e.started,
 		Packets: e.stats.packets.Load(), Bytes: e.stats.bytes.Load(), KernelDrops: e.opts.Source.Stats().Dropped, QueueDrops: e.stats.queueDrops.Load(),
 		DecodeErrors: e.stats.decodeErrors.Load(), ParserPanics: e.stats.panics.Load(), WriteErrors: e.stats.writeErrors.Load(), DNSCache: e.dns.Len(),
-		LocalNets: []string{}, Capturing: []Capture{}}
+		LocalNets: []string{}, Capturing: []Capture{}, Plaintext: e.plaintext()}
 	s.Devices, s.DevicesOnline, s.DevicesDenied = e.registry.Counts()
 	for _, w := range e.workers {
 		w.mu.Lock()

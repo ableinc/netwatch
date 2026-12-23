@@ -28,9 +28,11 @@ nav a[aria-current] { color: var(--ink); background: var(--wash); font-weight: 6
 main { max-width: 1280px; margin: 0 auto; padding: 20px; outline: none; }
 h1 { font-size: 20px; margin: 0 0 4px; overflow-wrap: anywhere; }
 h2 { font-size: 15px; margin: 0 0 10px; }
+h3 { font-size: 14px; margin: 16px 0 6px; }
 .muted { color: var(--ink-2); }
 .error { color: var(--critical); min-height: 1.4em; margin: 6px 0; }
 .banner { background: var(--critical); color: #fff; padding: 10px 20px; font-weight: 600; }
+.banner.notice { background: var(--surface); color: var(--ink); border-bottom: 3px solid var(--warning); font-weight: 400; }
 .banner button { margin-left: 12px; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-top: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 16px; }

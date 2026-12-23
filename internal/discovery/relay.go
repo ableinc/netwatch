@@ -253,6 +253,10 @@ func (r *Registry) join(h, d *Device, t time.Time) Change {
 		d.FirstSeen = h.FirstSeen
 	}
 	d.Label, d.Notes, d.Known = cmp.Or(d.Label, h.Label), cmp.Or(d.Notes, h.Notes), d.Known || h.Known
+	if h.KeepContent {
+		d.KeepContent = true
+		r.setKeeping()
+	}
 	d.Former = slices.DeleteFunc(slices.Concat(d.Former, h.Former, []string{h.ID}), func(id string) bool { return id == d.ID })
 	if n := len(d.Former); n > maxFormer {
 		d.Former = d.Former[n-maxFormer:]

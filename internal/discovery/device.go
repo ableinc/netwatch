@@ -53,6 +53,8 @@ type Device struct {
 	Notes     string    `json:"notes,omitzero"`
 	Known     bool      `json:"known"` // acknowledged by the user
 
+	KeepContent bool `json:"keep_content,omitzero"` // the user wants plaintext of this device kept
+
 	Via        string    `json:"via,omitzero"`         // the relay this device is behind
 	RelaySince time.Time `json:"relay_since,omitzero"` // when this MAC was found to be shared by several devices
 	Former     []string  `json:"former_ids,omitempty"` // ids of entries merged into this one

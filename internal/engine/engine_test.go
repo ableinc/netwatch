@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/ableinc/netwatch/internal/alerts"
 	"github.com/ableinc/netwatch/internal/capture"
 	"github.com/ableinc/netwatch/internal/config"
 	"github.com/ableinc/netwatch/internal/decode"
@@ -467,6 +468,145 @@ func TestFlowContent(t *testing.T) {
 			t.Errorf("datagrams: %+v %v", c, err)
 		}
 	}
+}
+
+func TestKeepPlaintext(t *testing.T) {
+	src := &feed{make(chan []byte)}
+	e := newEngine(t, src, false, func(o *Options) { o.Config.Plaintext.FlowBytes = 2048 })
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = e.Run(ctx) })
+	stop := sync.OnceFunc(func() { cancel(); wg.Wait() })
+	defer stop()
+	web := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}
+	say := func(from tp.Host, port, server uint16, req, resp string) {
+		for _, f := range tp.Conn(from, web, port, server, []byte(req), []byte(resp)) {
+			src.ch <- f
+		}
+	}
+	const req = "POST /in HTTP/1.1\r\nHost: app\r\nCookie: sid=topsecret\r\nContent-Length: 28\r\n\r\npassword=hunter2&note=public"
+	say(tp.Laptop, 40001, 80, req, "HTTP/1.1 204 No Content\r\n\r\n")
+	say(tp.Camera, 40002, 80, req, "HTTP/1.1 204 No Content\r\n\r\n")
+	id := tp.Laptop.MAC.String()
+	eventually(t, "devices", func() bool { _, ok := e.Registry().Get(id); return ok })
+	set := func(on bool) {
+		if d, err := e.EditDevice(id, discovery.Meta{KeepContent: &on}); err != nil || d.KeepContent != on {
+			t.Fatal(d, err)
+		}
+	}
+	set(true)
+	eventually(t, "full packets", func() bool { e.snaplen.mu.Lock(); defer e.snaplen.mu.Unlock(); return e.snaplen.full })
+	say(tp.Laptop, 40003, 80, req, "HTTP/1.1 204 No Content\r\n\r\n")
+	say(tp.Camera, 40004, 80, req, "HTTP/1.1 204 No Content\r\n\r\n")
+	say(tp.Laptop, 40005, 443, "\x16\x03\x01\x00\x04\x01\x00\x00\x00", "secret")
+	say(tp.Laptop, 40006, 7777, "private protocol", "private answer")
+	say(tp.Laptop, 40007, 80, "GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n"+strings.Repeat("x", 1200))
+	src.ch <- tp.TCP(web, tp.Laptop, 80, 40007, decode.ACK, 99999, 0, bytes.Repeat([]byte("y"), 1400))
+	flow := func(port uint16) (id uint64) {
+		eventually(t, "flow", func() bool {
+			for _, f := range e.LiveFlows(flows.Filter{}, 100) {
+				if f.ClientPort == port {
+					id = f.ID
+				}
+			}
+			return id != 0
+		})
+		return id
+	}
+	get := func(port uint16) *FlowContent {
+		c, ok, err := e.FlowContent(ctx, flow(port))
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		return c
+	}
+	eventually(t, "content", func() bool { return get(40007).Truncated })
+	c := get(40003)
+	if !c.Kept || c.Midway || c.Truncated || len(c.Exchanges) != 1 || c.Exchanges[0].Response == nil || string(c.Exchanges[0].Request.Body) != "password=*******&note=public" {
+		t.Errorf("kept flow: %+v", c.Conversation)
+	}
+	for _, port := range []uint16{40001, 40002, 40004, 40005, 40006} {
+		if c := get(port); c.Kept || len(c.Messages) != 0 {
+			t.Errorf("content of flow from port %d kept: %+v", port, c.Conversation)
+		}
+	}
+	set(false)
+	say(tp.Laptop, 40008, 80, req, "HTTP/1.1 204 No Content\r\n\r\n")
+	flow(40008)
+	stop()
+	n := 0
+	for _, f := range must(e.Store().Flows(context.Background(), store.FlowQuery{})) {
+		if ps := must(e.Store().Content(context.Background(), f.ID)); len(ps) > 0 {
+			n++
+			if f.ClientPort != 40003 && f.ClientPort != 40007 {
+				t.Errorf("content of flow from port %d stored", f.ClientPort)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("content of %d flows stored", n)
+	}
+	if as := must(e.Store().Alerts(context.Background(), id, false, 100)); !slices.ContainsFunc(as, func(a alerts.Alert) bool { return a.Kind == "payload_capture" }) {
+		t.Errorf("no alert in %+v", as)
+	}
+	files, _ := filepath.Glob(filepath.Join(e.Config().StateDir, "n.db*"))
+	for _, f := range files {
+		b := must(os.ReadFile(f))
+		for _, s := range []string{"hunter2", "topsecret", "private"} {
+			if bytes.Contains(b, []byte(s)) {
+				t.Errorf("%s contains %q", f, s)
+			}
+		}
+	}
+	for _, w := range e.workers {
+		if len(w.kept) != 0 || w.waiting != 0 {
+			t.Errorf("%d flows and %d bytes left behind", len(w.kept), w.waiting)
+		}
+	}
+}
+
+// A flow that is both recorded and kept is shown once, as recorded.
+func TestRecordingPreferredOverKept(t *testing.T) {
+	src := &feed{make(chan []byte)}
+	e := newEngine(t, src, false, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = e.Run(ctx) })
+	defer wg.Wait()
+	defer cancel()
+	web := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}
+	id := tp.Laptop.MAC.String()
+	src.ch <- tp.ARP(1, tp.Laptop, tp.Router.IP)
+	eventually(t, "device", func() bool { _, ok := e.Registry().Get(id); return ok })
+	on := true
+	if _, err := e.EditDevice(id, discovery.Meta{KeepContent: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.StartCapture(id, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	src.ch <- tp.UDP(tp.Laptop, web, 40001, 514, []byte("password=hunter2"))
+	eventually(t, "both copies", func() bool {
+		fl := e.LiveFlows(flows.Filter{Transport: "udp"}, 1)
+		if len(fl) == 0 {
+			return false
+		}
+		c, _, err := e.FlowContent(ctx, fl[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Messages) > 1 {
+			t.Fatalf("shown twice: %+v", c.Messages)
+		}
+		return c.Kept && len(c.Recordings) == 1 && string(c.Messages[0].Data) == "password=hunter2"
+	})
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 func BenchmarkPipeline(b *testing.B) {

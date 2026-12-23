@@ -33,7 +33,8 @@ import (
 const notice = `
 netwatch records who your devices talk to and how much they send. Only use it on
 networks you own or are authorized to monitor, and tell the people who use them.
-It stores metadata only, unless you explicitly record a device's traffic.
+It stores metadata only, unless you explicitly record a device's traffic or turn
+on keeping its plaintext.
 `
 
 func newLogger(c config.Log) *slog.Logger {

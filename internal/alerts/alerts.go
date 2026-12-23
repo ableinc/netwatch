@@ -285,7 +285,7 @@ func (e *Engine) Flow(dev discovery.Device, r *flows.Record, first bool, sent ui
 		a := base
 		a.Kind, a.Severity = "sensitive_plaintext", High
 		a.Title = fmt.Sprintf("Unencrypted %s between %s and %s", strings.ReplaceAll(r.Sensitive, "_", " "), name, peer)
-		a.Detail = fmt.Sprintf("Seen in %s traffic on port %d. The content was not stored.", r.App, r.ServerPort)
+		a.Detail = fmt.Sprintf("Seen in %s traffic on port %d. This alert does not contain it.", r.App, r.ServerPort)
 		out = e.raise(out, r.Sensitive+peer, a)
 	}
 	if !external {

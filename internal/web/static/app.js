@@ -119,6 +119,11 @@ function setStatus(s) {
   banner.replaceChildren(...s.capturing.map((c) => el('div', {},
     `● Recording full packet contents of ${deviceName(c.device)} until ${time(c.until)} (${bytes(c.bytes)})`,
     el('button', { onclick: () => api(`captures/${c.id}/stop`, { method: 'POST' }).catch(() => {}) }, 'Stop'))));
+  const keeping = s.plaintext?.devices || [];
+  const notice = keeping.length > 0 ? ['Keeping plaintext of ', keeping.flatMap((id, i) => [i > 0 && ', ', deviceLink(id)])] : [];
+  const box = el('div', {}, notice);
+  $('keep-banner').hidden = keeping.length === 0;
+  if ($('keep-banner').textContent !== box.textContent) $('keep-banner').replaceChildren(box); // keeps the focus on a link
 }
 
 async function refreshAlertCount() {
@@ -255,7 +260,7 @@ async function deviceView(id) {
         el('td', {}, x.type || '–'), el('td', {}, addresses(x).slice(0, 2).map((a) => el('div', {}, a.ip))))), 'None seen yet.')) : '',
     chart, tops,
     el('section', { class: 'panel' }, el('h2', {}, 'Live flows'), flowBox),
-    el('section', { class: 'panel' }, el('h2', {}, 'Payload capture'), captures));
+    el('section', { class: 'panel' }, el('h2', {}, 'Content'), captures));
 
   bandwidth(chart, id, 'Bandwidth', async (range) => {
     const [t, dest] = await Promise.all([api(`${path}/top?range=${range}`), api(`${path}/destinations?limit=10`)]);
@@ -283,7 +288,32 @@ function ranking(title, items, name = (t) => t.key) {
   }), 'No traffic in this period.'));
 }
 
+// keepControls turns keeping the plaintext of a device on and off.
+function keepControls(box, d) {
+  const p = state.status?.plaintext;
+  if (!p) return null;
+  const msg = el('p', { class: 'error', role: 'alert' });
+  const set = async (on) => {
+    try {
+      const nd = await api('devices/' + encodeURIComponent(d.id), { method: 'PATCH', body: { keep_content: on } });
+      state.devices.set(nd.id, nd);
+      captureControls(box, nd);
+    } catch (e) { msg.textContent = e.message; }
+  };
+  const hours = Math.round(p.seconds / 360) / 10;
+  const about = `the first ${bytes(p.flow_bytes)} of each unencrypted flow, for ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  if (d.keep_content) {
+    return [el('h3', {}, 'Keep plaintext'), el('p', {}, `● On: netwatch keeps ${about}. If you turn it off, what it has kept stays until then.`), el('div', { class: 'row' }, el('button', { onclick: () => set(false) }, 'Turn off')), msg];
+  }
+  const consent = el('input', { type: 'checkbox', onchange: () => { on.disabled = !consent.checked; } });
+  const on = el('button', { class: 'danger', disabled: true, onclick: () => set(true) }, 'Keep plaintext');
+  return [el('h3', {}, 'Keep plaintext'),
+    el('p', { class: 'muted' }, `Off. When on, netwatch keeps ${about}, so that you can see what was sent without having recorded it. That can include private messages. Passwords and tokens are masked where netwatch recognizes them, but it cannot find all.`),
+    el('label', { class: 'check' }, consent, 'I am authorized to keep the content of this device’s traffic'), el('div', { class: 'row' }, on), msg];
+}
+
 async function captureControls(box, d) {
+  if (!state.status) setStatus(await api('status'));
   const list = (await api('captures').catch(() => [])).filter((c) => c.device === d.id || (d.former_ids || []).includes(c.device));
   const secs = el('select', { 'aria-label': 'Duration' }, [[30, '30 seconds'], [60, '1 minute'], [300, '5 minutes'], [600, '10 minutes']].map(([v, t]) => el('option', { value: v }, t)));
   const consent = el('input', { type: 'checkbox', onchange: () => { start.disabled = !consent.checked; } });
@@ -291,12 +321,13 @@ async function captureControls(box, d) {
   const start = el('button', { class: 'danger', disabled: true, onclick: async () => {
     try { await api('captures', { method: 'POST', body: { device: d.id, seconds: Number(secs.value) } }); captureControls(box, d); } catch (e) { msg.textContent = e.message; }
   } }, 'Start recording');
-  box.replaceChildren(
+  box.replaceChildren(...[
+    el('h3', {}, 'Record everything for a limited time'),
     el('p', { class: 'muted' }, 'netwatch normally keeps metadata only. A recording saves everything the device sends and receives, including any unencrypted content, to a pcap file on the netwatch host.'),
     el('label', { class: 'check' }, consent, 'I am authorized to record this device’s traffic'),
     el('div', { class: 'row' }, secs, start), msg,
     table(['Started', { name: 'Size', num: 1 }, 'File'], list.map((c) => el('tr', {}, el('td', {}, dateTime(c.started)), el('td', { class: 'num' }, bytes(c.bytes)),
-      el('td', { class: 'break' }, c.active ? 'recording…' : el('a', { href: `api/v1/captures/${encodeURIComponent(c.id)}/file` }, 'Download')))), 'No recordings of this device.'));
+      el('td', { class: 'break' }, c.active ? 'recording…' : el('a', { href: `api/v1/captures/${encodeURIComponent(c.id)}/file` }, 'Download')))), 'No recordings of this device.'), keepControls(box, d)].flat().filter(Boolean));
 }
 
 function flowTable(list, self) {
@@ -344,7 +375,7 @@ async function flowsView() {
   };
   text.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 300); });
   for (const s of [device, transport, encrypted, source]) s.addEventListener('change', apply);
-  main.replaceChildren(el('h1', {}, 'Flows'), el('p', { class: 'muted' }, 'Select a flow to see its details, and its content if it was recorded.'), el('div', { class: 'row' }, source, text, device, transport, encrypted, csv), box);
+  main.replaceChildren(el('h1', {}, 'Flows'), el('p', { class: 'muted' }, 'Select a flow to see its details, and its content if it was recorded or kept.'), el('div', { class: 'row' }, source, text, device, transport, encrypted, csv), box);
   apply();
 }
 
@@ -399,11 +430,12 @@ function conversation(c, full, opened) {
     m.missing && el('p', { class: 'sub' }, `⚠ ${bytes(m.missing)} before this were not recorded.`), payload(m.data, 'raw' + i, full),
     m.cut && el('p', { class: 'sub' }, `⚠ The last ${bytes(m.cut)} were not recorded.`)));
   return [
-    c.midway && el('p', { class: 'muted' }, 'The connection started before the recording, so its beginning is missing.'),
+    c.kept && el('p', { class: 'muted' }, 'Kept because that is on for a device of this flow. Asterisks may stand for passwords and tokens that netwatch masked.'),
+    c.midway && el('p', { class: 'muted' }, `The connection started before ${c.kept ? 'its content was kept' : 'the recording'}, so its beginning is missing.`),
     http.flatMap((x, i) => [httpMessage('Request', x.request, 'q' + i, full), httpMessage('Response', x.response, 'r' + i, full)]),
     http.length > 0 && c.unparsed && el('p', {}, '⚠ Part of this flow is not valid HTTP or was not recorded in full. See everything as it was sent below.'),
     http.length > 0 || c.flow.encrypted === 'yes' ? el('details', { open: opened.raw ?? (http.length > 0 && c.unparsed), ontoggle: (e) => { opened.raw = e.target.open; } }, el('summary', {}, http.length > 0 ? 'Show as sent' : 'Show the encrypted bytes'), raw) : raw,
-    c.truncated && el('p', { class: 'muted' }, 'This flow is too long to show in full. Download the recording to see the rest.'),
+    c.truncated && el('p', { class: 'muted' }, c.recordings.length > 0 ? 'This flow is too long to show in full. Download the recording to see the rest.' : 'Only the start of this flow was kept.'),
   ].flat().filter(Boolean);
 }
 
@@ -411,6 +443,10 @@ function conversation(c, full, opened) {
 function isRecording(f) {
   const ends = [f.client_device, f.server_device].filter(Boolean);
   return (state.status?.capturing || []).some((c) => ends.some((id) => id === c.device || (state.devices.get(id)?.former_ids || []).includes(c.device)));
+}
+
+function isKeeping(f) {
+  return (state.status?.plaintext?.devices || []).some((id) => id === f.client_device || id === f.server_device);
 }
 
 // noContent explains why there is nothing to show of a flow that is not encrypted.
@@ -423,8 +459,12 @@ function noContent(c) {
     return live ? ['Recording now, waiting for data.', 'Nothing was sent in this flow since the recording started. New data shows up here. If you repeat what caused this flow, look for a new entry on the Flows page.']
       : ['This flow was not recorded, so its content is gone.', 'A recording is running now. Repeat what caused this flow, then open the new entry on the Flows page.'];
   }
+  if (isKeeping(f)) {
+    return ['No content of this flow was kept.', f.encrypted === 'unknown' ? 'Keeping plaintext is on, but netwatch cannot tell whether this flow is plaintext. Start a recording below to see such flows.'
+      : 'Keeping plaintext is on. This flow may be older than that, its content may have expired, or no data was sent in it.'];
+  }
   return [live ? 'The content of this flow is not being recorded.' : 'This flow was not recorded, so its content is gone.',
-    'netwatch only keeps metadata unless you record a device. A recording covers what is sent from then on, not what was sent before. To see content, start one below, repeat what caused this flow, then open the new entry on the Flows page.'];
+    'netwatch only keeps metadata unless you record a device. A recording covers what is sent from then on, not what was sent before. To see content, start one below, repeat what caused this flow, then open the new entry on the Flows page. You can also keep the plaintext of this device from now on.'];
 }
 
 async function flowView(id) {
@@ -474,7 +514,7 @@ async function flowView(id) {
       if (view !== state.view) return;
       misses = 0;
       active = c.flow.active;
-      const now = JSON.stringify([c, isRecording(c.flow)]);
+      const now = JSON.stringify([c, isRecording(c.flow), isKeeping(c.flow)]);
       if (now !== shown && !state.pressed && getSelection().isCollapsed) { shown = now; render(c); }
     } catch (err) {
       if (view !== state.view || err.message === 'signed out') return;
@@ -513,7 +553,7 @@ const ruleText = {
   new_country: 'A device contacts a new country', new_asn: 'A device contacts a new network operator (frequent during normal browsing)',
   upload_spike: 'A device uploads far more than usual', sensitive_plaintext: 'Passwords or card numbers appear in unencrypted traffic',
   unusual_resolver: 'A device uses a DNS server your network does not advertise', blocklist: 'A device exchanges traffic with an address on your blocklist',
-  payload_capture: 'A payload capture is started',
+  payload_capture: 'A recording is started, or keeping plaintext is turned on',
 };
 
 async function settingsView() {

@@ -17,25 +17,34 @@ page rather than a public issue.
 | Process and user names (endpoint mode) | `netwatch.db` | 7 days |
 | Access token | `token` | until deleted |
 | Full packets, **only when you start a recording** | `pcap/*.pcap` | 7 days |
+| Start of unencrypted flows, **only of devices you turn it on for** | `netwatch.db` | 24 hours, at most 200 MB |
 
 This is a detailed record of people's behaviour even without payload. Tell the
 people on your network, and check what the law requires where you are.
 
 Files are created with mode 0600 in a 0700 directory. They are **not encrypted**;
-use disk encryption if that matters. SQLite does not wipe deleted rows
-immediately.
+use disk encryption if that matters. Deleted rows are overwritten in the database, but copies
+can remain for a while in its `-wal` file, and on the disk itself.
 
 Packets are inspected in memory. The plaintext check looks for passwords, tokens
 and card numbers in the first packets of unencrypted connections and records only
 the category ("password"), never the match. A test asserts that a password in the
 fixture traffic does not reach the database files.
 
+**Keep plaintext** is off for every device until you turn it on, and `plaintext.enabled: false`
+prevents that. It raises an alert, and a notice shows in the UI for as long as it is on. It then stores what
+the device sends and receives unencrypted, which can be private. Before storing, netwatch overwrites
+passwords, tokens, cookies and card numbers it recognizes in HTTP, form, JSON, XML, FTP, mail, MQTT and
+telnet traffic. **This is not complete**: it misses secrets in compressed or binary data, under
+unusual names, or whose name is split over two packets. Treat the database as sensitive
+while this is on. Recordings are never masked.
+
 A recording starts only on an authenticated request naming one device (for a Wi-Fi
 extender, not the devices behind it), is limited
 in time (10 minutes) and size (100 MB), raises an alert and shows a banner in the UI.
 
-The page of a flow shows its content if a recording holds it, which can include passwords sent
-unencrypted. It is read from the recording on request, needs the same token, and is not stored
+The page of a flow shows its content if it was recorded or kept. A recording can include passwords sent
+unencrypted. Content is read on request, needs the same token, and is not stored
 anywhere else. netwatch does not search it for credentials or decrypt anything.
 
 netwatch makes no outbound connections, apart from active discovery if you enable it.
