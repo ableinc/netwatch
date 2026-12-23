@@ -155,23 +155,229 @@ Use `sudo` when netwatch runs as a service.
 
 ## Configuration
 
-Defaults < `/etc/netwatch/netwatch.yaml` (or `--config`) < `NETWATCH_*` variables <
-flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
-[`deploy/netwatch.yaml`](deploy/netwatch.yaml) and `netwatch config print`.
+The only setting you must choose is the interface to monitor. Everything else has a default.
 
-- **Filter** (`--filter`): `arp ip ip6 tcp udp icmp icmp6`, `[src|dst] host|net|port`,
-  `ether host`, combined with `and or not ( )`. A subset of tcpdump's language.
-- **Active discovery** (`--active`): ARP requests to the interface's own subnet, at most
-  20 per second, every 10 minutes. Ping and TCP connects are separate opt-ins and only
-  go to devices already seen.
-- **GeoIP**: on by default with built-in data. See [GeoIP](#geoip-countries-and-network-operators).
-- **Alerts**: "contacts a new country" is on; each device gets an hour (`alerts.learning_period`)
-  to establish what is normal, again when the source of country data changes. "Contacts a new
-  network operator" is off by default because ordinary browsing triggers it constantly. Turn it
-  on in Settings, or with `alerts.disabled: []`.
-- **Metrics**: `--metrics` serves `/metrics`, with the token as bearer
-  token unless `web.metrics_no_auth` is set.
-- Alert rules saved in the UI override the file and the defaults, also after an upgrade.
+### How to set options
+
+There are four places. Each one overrides those above it:
+
+1. **Built-in defaults**, listed in the [reference](#general) below.
+2. **The config file**: `/etc/netwatch/netwatch.yaml` if it exists, or the file given with `--config FILE`.
+3. **Environment variables** starting with `NETWATCH_`.
+4. **Command-line flags**.
+
+Options are written as `section.name` here. This sets `web.listen` in each place:
+
+| Where | How |
+| --- | --- |
+| Config file | `web:` and below it, indented, `listen: 127.0.0.1:9000` |
+| Environment | `NETWATCH_WEB_LISTEN=127.0.0.1:9000` (upper case, dots become underscores) |
+| Any option as a flag | `--set web.listen=127.0.0.1:9000` (can be repeated) |
+| Its own flag | `--listen 127.0.0.1:9000` |
+
+A config file only needs the options you change:
+
+```yaml
+interface: eth0
+mode: endpoint
+
+web:
+  listen: 127.0.0.1:9000
+
+storage:
+  flow_days: 14
+
+alerts:
+  cooldown: 30m
+  resolvers: [192.168.1.1, 9.9.9.9]
+```
+
+[`deploy/netwatch.yaml`](deploy/netwatch.yaml) is a commented file to start from.
+
+**Values**
+
+- *Durations* have a unit: `90s`, `10m`, `24h`, `1h30m`. There is no unit for days, except in options
+  ending in `_days`, which are whole numbers.
+- *Sizes* are plain numbers of bytes: `100000000` is 100 MB.
+- *Switches* are `true` or `false`.
+- *Lists* are `[a, b]` in the file and `a,b` in variables and flags. A list **replaces** the
+  default rather than adding to it; `[]` empties it.
+
+**Flags with their own name**, all for `netwatch run`:
+
+| Flag | Option |
+| --- | --- |
+| `--iface NAME` | `interface` |
+| `--mode MODE` | `mode` |
+| `--listen ADDRESS` | `web.listen` |
+| `--filter EXPRESSION` | `capture.filter` |
+| `--local-nets NETWORKS` | `local_nets` |
+| `--user USER` | `user` |
+| `--active` | `discovery.active.enabled: true` |
+| `--metrics` | `web.metrics: true` |
+| `--state-dir DIR` | `state_dir`; works with every command that reads the configuration |
+
+`--config` and `--set` also work with every such command. `netwatch pcap` finds the running netwatch through
+`web.listen` and `state_dir`, so give it the same values.
+
+### Checking and applying changes
+
+```sh
+netwatch config print                                  # every option with the value in effect
+netwatch config print --config ./test.yaml             # check a file before using it
+netwatch config print --set storage.flow_days=14       # try a change
+sudo systemctl restart netwatch                        # apply changes to the service
+```
+
+netwatch reads its configuration only when it starts. It refuses to start on a misspelled option or
+a value out of range, and says which. The Settings page shows the configuration of the running netwatch.
+
+- `sudo` normally drops environment variables. Use flags or the file, or `sudo NETWATCH_MODE=gateway netwatch run …`.
+- For the systemd service, edit `/etc/netwatch/netwatch.yaml`, or add variables with
+  `sudo systemctl edit netwatch`:
+
+  ```ini
+  [Service]
+  Environment=NETWATCH_WEB_LISTEN=127.0.0.1:9000
+  ```
+
+- **Alert rules can also be changed on the Settings page.** Once saved there, they are stored in the database and
+  override `alerts.disabled`, `alerts.cooldown` and `alerts.upload_spike` from all other places, also after an
+  upgrade. Change them on the Settings page from then on.
+
+### General
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `interface` | none | Network interface to monitor. Required, except with `--read`. `netwatch list-interfaces` shows the names. |
+| `mode` | `endpoint` | `endpoint`, `gateway` or `mirror`. See [Modes](#modes-what-you-can-and-cannot-see). |
+| `local_nets` | `[]` | Networks whose addresses count as your devices, e.g. `[192.168.1.0/24, "2001:db8:1::/64"]`. The interface's own subnets always count. If empty, IPv6 prefixes your router announces count too, and on an interface without an address, all private ranges. |
+| `state_dir` | see right | Directory for the database, access token and recordings. `/var/lib/netwatch` as root or as the service, `~/.local/state/netwatch` otherwise. |
+| `user` | none | When started as root, switch to this user after opening the capture socket. Not needed with the systemd service. |
+| `log.level` | `info` | `debug`, `info`, `warn` or `error`. |
+| `log.format` | `text` | `text` or `json`. |
+
+### Web UI
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `web.enabled` | `true` | Serve the web UI and API. `netwatch pcap` needs it. |
+| `web.listen` | `127.0.0.1:8080` | Address and port. The default is reachable only from this machine. Traffic is plain HTTP, so read [SECURITY.md](SECURITY.md) before using another address. |
+| `web.token` | generated | Access token, at least 16 characters. If empty, one is generated and kept in the `token` file of `state_dir`. Anyone who can read the config file can read a token set there. |
+| `web.allowed_hosts` | `[]` | Host names the UI may be opened under, e.g. `[netwatch.lan]` behind a proxy. IP addresses and `localhost` always work. |
+| `web.metrics` | `false` | Serve Prometheus metrics at `/metrics`, with the access token as bearer token. |
+| `web.metrics_no_auth` | `false` | Serve them without a token. |
+
+### Storage
+
+How long data is kept in the database. All are in days, at least 1.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `storage.flow_days` | `7` | Individual flows. This takes most of the space. |
+| `storage.minute_days` | `7` | Traffic per minute, for the short charts. |
+| `storage.hour_days` | `90` | Traffic per hour, rankings (top domains, countries, …) and lists of destinations. |
+| `storage.day_days` | `730` | Traffic per day. |
+| `storage.alert_days` | `90` | Alerts. |
+
+Devices are kept until you [clear all data](#clearing-data).
+
+### Alerts
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `alerts.disabled` | `[new_asn]` | Rules that are off; see below. |
+| `alerts.learning_period` | `1h` | How long a new device can contact new countries and operators without an alert. It starts again when the source of country data changes. |
+| `alerts.cooldown` | `1h` | Time before the same alert is repeated. |
+| `alerts.upload_spike.min_bytes_per_minute` | `50000000` | An upload spike is at least this much in a minute (50 MB) … |
+| `alerts.upload_spike.factor` | `5` | … and at least this many times the device's usual rate. |
+| `alerts.resolvers` | `[]` | DNS servers your devices should use. If empty, those of this machine and those your DHCP server announces. |
+| `alerts.blocklist_files` | `[]` | Files with one IP address or network (CIDR) per line. Lines starting with `#` or `;` are ignored. |
+
+The rules:
+
+| Rule | Alerts when |
+| --- | --- |
+| `new_device` | a device joins the network for the first time |
+| `ip_change` | a device changes address, or an address moves to another device |
+| `new_country` | a device contacts a new country |
+| `new_asn` | a device contacts a new network operator. Off by default because ordinary browsing triggers it constantly; `alerts.disabled: []` turns it on |
+| `upload_spike` | a device uploads far more than usual |
+| `sensitive_plaintext` | a password, token or card number is sent unencrypted |
+| `unusual_resolver` | a device uses a DNS server that is not expected |
+| `blocklist` | a device exchanges traffic with an address in `alerts.blocklist_files` |
+| `payload_capture` | a recording is started, or *Keep plaintext* is turned on |
+
+### Recordings and plaintext
+
+These limit features you start in the UI or with `netwatch pcap`. The defaults record nothing by themselves. See
+[Recording a device](#recording-a-device) and [Keeping plaintext](#keeping-plaintext-without-recording).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `pcap.enabled` | `true` | `false` prevents recordings. |
+| `pcap.max_duration` | `10m` | Longest recording that can be started. |
+| `pcap.max_bytes` | `100000000` | A recording ends early at this size (100 MB). |
+| `pcap.keep_days` | `7` | Recordings are deleted after this many days. |
+| `plaintext.enabled` | `true` | `false` prevents *Keep plaintext* from being used on any device. |
+| `plaintext.flow_bytes` | `65536` | Kept of each flow, 1024 to 1048576. |
+| `plaintext.max_bytes` | `200000000` | Kept of all flows together (200 MB), at least 1048576. The oldest are deleted first. |
+| `plaintext.keep` | `24h` | Kept for this long. |
+
+### Discovery
+
+netwatch finds devices by listening. Active discovery also sends packets, and finds quiet devices sooner.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `discovery.offline_after` | `5m` | A device counts as offline after this long without traffic. |
+| `discovery.max_devices` | `4096` | Most devices to keep track of. |
+| `discovery.active.enabled` | `false` | Send ARP requests to every address of the interface's own IPv4 subnets. |
+| `discovery.active.interval` | `10m` | Time between rounds, at least `1m`. |
+| `discovery.active.rate` | `20` | Most probes per second, 1 to 200. |
+| `discovery.active.max_hosts` | `1024` | Skip subnets with more addresses than this, up to 4096. |
+| `discovery.active.ping` | `false` | Also ping devices that are online. |
+| `discovery.active.tcp_ports` | `[]` | Also try to connect to these ports of devices that are online, e.g. `[22, 80, 443]`. At most 20. |
+
+`ping` and `tcp_ports` need `discovery.active.enabled`.
+
+### Names, locations and processes
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `enrich.geoip` | `true` | Look up countries and network operators, on this machine. See [GeoIP](#geoip-countries-and-network-operators). |
+| `enrich.geoip_country` | built-in | `.mmdb` file that replaces the built-in countries. |
+| `enrich.geoip_asn` | built-in | `.mmdb` file that replaces the built-in network operators. |
+| `enrich.dns_cache` | `20000` | DNS answers remembered to name addresses. |
+| `process.enabled` | `true` | Endpoint mode: show which process a flow belongs to. See [endpoint](#endpoint) for the privileges this needs. |
+| `conntrack.enabled` | `true` | Gateway mode: recover the LAN address behind address translation. |
+| `conntrack.interval` | `5s` | How often to read it, at least `1s`. |
+
+### Capture and performance
+
+The defaults suit most networks. Change these if the status line at the top of the UI reports dropped packets,
+or to save memory.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `capture.filter` | none | Only process matching traffic; see below. |
+| `capture.blocks` | `32` | Number of capture buffers, 2 to 1024. Raise it if packets are dropped in bursts. |
+| `capture.block_size` | `1048576` | Size of each buffer: a power of two from 65536 to 16777216. Together the defaults take 32 MB. |
+| `capture.workers` | `0` | Threads that process packets, up to 64. `0` means one per CPU, at most 4. |
+| `capture.queue` | `64` | Batches of packets waiting per worker, 1 to 4096. |
+| `capture.snaplen` | `4096` | Bytes looked at per packet, 256 to 262144. Packets are captured in full while a recording runs or *Keep plaintext* is on. |
+| `flows.max` | `65536` | Most connections tracked at once, at least 64. Beyond that the least recently active are written out early. |
+| `flows.idle_timeout` | `1m` | A flow other than TCP ends after this long without packets. |
+| `flows.tcp_idle_timeout` | `5m` | The same for TCP connections that were not closed. |
+| `flows.active_timeout` | `30s` | How often long-running flows are written to the database. |
+
+**Filter expressions** are a subset of tcpdump's: `arp ip ip6 tcp udp icmp icmp6`,
+`[src|dst] host|net|port`, `ether host`, combined with `and or not ( )`. Traffic that does not match is ignored
+altogether, so it does not count towards totals either. For example, to leave out your own SSH sessions and a backup server:
+
+```sh
+sudo netwatch run --iface eth0 --filter "not port 22 and not host 192.168.1.20"
+```
 
 ## GeoIP: countries and network operators
 
