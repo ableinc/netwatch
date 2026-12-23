@@ -31,7 +31,8 @@ import (
 )
 
 const notice = `
-netwatch records who your devices talk to and how much they send. Only use it on
+netwatch records who your devices talk to, which names they look up and how much
+they send. Only use it on
 networks you own or are authorized to monitor, and tell the people who use them.
 It stores metadata only, unless you explicitly record a device's traffic or turn
 on keeping its plaintext.

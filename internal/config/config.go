@@ -85,6 +85,7 @@ type Active struct {
 
 type Enrich struct {
 	DNSCache     int    `yaml:"dns_cache"`
+	DNSLookups   bool   `yaml:"dns_lookups"`   // store which names devices look up
 	GeoIP        bool   `yaml:"geoip"`         // countries and network operators
 	GeoIPCountry string `yaml:"geoip_country"` // file replacing the built-in countries
 	GeoIPASN     string `yaml:"geoip_asn"`     // file replacing the built-in operators
@@ -106,6 +107,7 @@ type Upload struct {
 
 type Storage struct {
 	FlowDays   int `yaml:"flow_days"`
+	LookupDays int `yaml:"lookup_days"`
 	MinuteDays int `yaml:"minute_days"`
 	HourDays   int `yaml:"hour_days"`
 	DayDays    int `yaml:"day_days"`
@@ -160,9 +162,9 @@ func Default() Config {
 		Flows:    Flows{Max: 65536, IdleTimeout: time.Minute, TCPIdle: 5 * time.Minute, ActiveTimeout: 30 * time.Second},
 		Discovery: Discovery{OfflineAfter: 5 * time.Minute, MaxDevices: 4096,
 			Active: Active{Interval: 10 * time.Minute, Rate: 20, MaxHosts: 1024}},
-		Enrich:    Enrich{DNSCache: 20000, GeoIP: true},
+		Enrich:    Enrich{DNSCache: 20000, DNSLookups: true, GeoIP: true},
 		Alerts:    Alerts{Learning: time.Hour, Cooldown: time.Hour, Disabled: []string{"new_asn"}, Upload: Upload{MinBytes: 50e6, Factor: 5}},
-		Storage:   Storage{FlowDays: 7, MinuteDays: 7, HourDays: 90, DayDays: 730, AlertDays: 90},
+		Storage:   Storage{FlowDays: 7, LookupDays: 7, MinuteDays: 7, HourDays: 90, DayDays: 730, AlertDays: 90},
 		Web:       Web{Enabled: true, Listen: "127.0.0.1:8080"},
 		Pcap:      Pcap{Enabled: true, MaxDuration: 10 * time.Minute, MaxBytes: 100e6, KeepDays: 7},
 		Plaintext: Plaintext{Enabled: true, FlowBytes: 64 << 10, MaxBytes: 200e6, Keep: 24 * time.Hour},
@@ -349,7 +351,7 @@ func (c *Config) Validate() error {
 	bad(c.Pcap.MaxBytes >= 1<<10, "pcap.max_bytes: must be at least 1024")
 	bad(c.Plaintext.FlowBytes >= 1<<10 && c.Plaintext.FlowBytes <= 1<<20, "plaintext.flow_bytes: must be 1024-1048576")
 	bad(c.Plaintext.MaxBytes >= 1<<20, "plaintext.max_bytes: must be at least 1048576")
-	for name, d := range map[string]int{"flow_days": c.Storage.FlowDays, "minute_days": c.Storage.MinuteDays, "hour_days": c.Storage.HourDays, "day_days": c.Storage.DayDays, "alert_days": c.Storage.AlertDays, "pcap keep_days": c.Pcap.KeepDays} {
+	for name, d := range map[string]int{"flow_days": c.Storage.FlowDays, "lookup_days": c.Storage.LookupDays, "minute_days": c.Storage.MinuteDays, "hour_days": c.Storage.HourDays, "day_days": c.Storage.DayDays, "alert_days": c.Storage.AlertDays, "pcap keep_days": c.Pcap.KeepDays} {
 		bad(d >= 1, "retention: %s must be at least 1", name)
 	}
 	if c.Web.Enabled {

@@ -123,7 +123,7 @@ func TestClear(t *testing.T) {
 	ctx := t.Context()
 	b := Batch{Devices: []discovery.Device{{ID: "d", Label: "find-me"}}, Flows: []flows.Record{record(1, t0)},
 		Rollups: map[RollupKey]Traffic{{"d", 'm', 0}: {}}, Tops: map[TopKey]Traffic{{"d", "app", "x", 0}: {}}, Dests: map[DestKey]Contact{{"d", "x"}: {}},
-		Alerts: []alerts.Alert{{Time: t0, Title: "find-me"}}, Learned: []alerts.Learned{{Device: "d"}}, Content: []Packet{{Flow: 1}}}
+		Alerts: []alerts.Alert{{Time: t0, Title: "find-me"}}, Learned: []alerts.Learned{{Device: "d"}}, Content: []Packet{{Flow: 1}}, Lookups: map[LookupKey]Lookup{{"d", "find-me", 1}: {}}}
 	if err := s.Write(ctx, &b); err != nil {
 		t.Fatal(err)
 	}

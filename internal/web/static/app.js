@@ -180,7 +180,7 @@ function confirmed(title, text, action, run) {
 }
 
 const clearDataButton = () => el('button', { class: 'danger', onclick: () => confirmed('Clear all data?', [
-  'This permanently deletes all devices with your labels and notes, all flows, traffic totals, kept content and alerts. It cannot be undone.',
+  'This permanently deletes all devices with your labels and notes, all flows, DNS lookups, traffic totals, kept content and alerts. It cannot be undone.',
   'netwatch then starts fresh. Devices show up again when they send traffic, and it learns anew what is normal. Keeping plaintext is turned off for all devices.',
   'Alert rules and recordings stay.'], 'Clear all data', async () => { await api('data', { method: 'DELETE' }); route(); }) }, 'Clear data');
 
@@ -235,7 +235,7 @@ function devicesView() {
   openStream();
 }
 
-async function deviceView(id) {
+async function deviceView(id, part) {
   const view = state.view;
   setDevices(await api('devices'));
   if (view !== state.view) return;
@@ -269,6 +269,7 @@ async function deviceView(id) {
   const tops = el('div', { class: 'grid' });
   const flowBox = el('div');
   const captures = el('div');
+  const lookups = el('section', { class: 'panel' });
   main.replaceChildren(el('p', { class: 'muted' }, el('a', { href: '#/devices' }, 'Devices'), ' /'), title,
     el('div', { class: 'grid' },
       el('section', { class: 'panel' }, el('h2', {}, 'Details'), el('dl', {}, info.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))),
@@ -279,7 +280,7 @@ async function deviceView(id) {
         + (d.relay_since ? `, except in totals from before ${dateTime(d.relay_since)}.` : '.')),
       table(['Status', 'Name', 'Type', 'IP addresses'], behind.map((x) => el('tr', {}, el('td', { class: 'nowrap' }, x.online ? 'Online' : 'Offline'), el('td', { class: 'break' }, deviceLink(x.id)),
         el('td', {}, x.type || '–'), el('td', {}, addresses(x).slice(0, 2).map((a) => el('div', {}, a.ip))))), 'None seen yet.')) : '',
-    chart, tops,
+    chart, tops, lookups,
     el('section', { class: 'panel' }, el('h2', {}, 'Live flows'), flowBox),
     el('section', { class: 'panel' }, el('h2', {}, 'Content'), captures));
 
@@ -291,7 +292,47 @@ async function deviceView(id) {
         dest.map((x) => el('tr', {}, el('td', { class: 'break' }, x.destination, place(x) && el('span', { class: 'sub' }, place(x))), el('td', {}, dateTime(x.first_seen)))), 'None yet.')));
   });
   captureControls(captures, d);
+  const listed = lookupList(lookups, path);
+  if (part === 'dns') listed.then(() => { if (view === state.view) lookups.scrollIntoView(); });
   openStream({ flows: 1, device: id }, (f) => flowBox.replaceChildren(flowTable(f, id)));
+}
+
+const recordTypes = { 1: 'IPv4', 2: 'name servers', 5: 'alias', 6: 'zone', 12: 'name of an address', 15: 'mail servers', 16: 'text', 28: 'IPv6', 33: 'service', 64: 'service', 65: 'HTTPS' };
+
+// lookupList shows the names a device looked up, and keeps them up to date.
+function lookupList(box, path) {
+  const view = state.view;
+  const text = el('input', { type: 'search', placeholder: 'Name or address', 'aria-label': 'Search DNS lookups' });
+  const which = el('select', { 'aria-label': 'Result' }, [['', 'All results'], ['1', 'Blocked, missing or failed']].map(([v, t]) => el('option', { value: v }, t)));
+  const rows = el('div'), more = el('div', { class: 'row' }), about = el('p', { class: 'muted' });
+  let limit = 25, shown = '', latest = 0, timer;
+  box.replaceChildren(el('h2', {}, 'DNS lookups'), about, el('div', { class: 'row' }, text, which), rows, more);
+  const result = (l) => {
+    if (l.outcome === 'ok') return l.answers.length > 0 ? [l.answers[0], l.answers.length > 1 && el('span', { class: 'sub' }, l.answers.slice(1).join(', '))] : 'Found';
+    return { blocked: [el('span', { class: 'tag warning' }, 'blocked'), el('span', { class: 'sub' }, `answered with ${l.answers.join(', ')}`)], missing: el('span', { class: 'tag warning' }, 'doesn’t exist'),
+      failed: el('span', { class: 'tag warning' }, 'server error or refused'), empty: el('span', { class: 'muted' }, 'No address or other data') }[l.outcome];
+  };
+  const load = async () => {
+    const n = ++latest;
+    const r = await api(`${path}/lookups?` + new URLSearchParams({ q: text.value.trim(), problems: which.value, limit })).catch(() => null);
+    if (!r || view !== state.view || n !== latest) return; // a later request is on its way
+    const now = JSON.stringify(r);
+    if (now === shown || state.pressed || rows.contains(document.activeElement) || (rows.contains(getSelection().anchorNode) && !getSelection().isCollapsed)) return;
+    shown = now;
+    about.textContent = r.enabled ? `Names this device asked a DNS server for in the last ${r.days} days, whether or not it then connected. Lookups over encrypted DNS cannot be seen.`
+      : 'Turned off (enrich.dns_lookups). Earlier lookups are listed until they expire.';
+    rows.replaceChildren(table(['Name', 'Result', { name: 'Times', num: 1 }, 'Last asked'], r.lookups.map((l) => {
+      const types = l.types.filter((t) => ![1, 28, 65].includes(t)).map((t) => recordTypes[t] || `type ${t}`);
+      return el('tr', {}, el('td', { class: 'break' }, l.name, types.length > 0 && el('span', { class: 'sub' }, [...new Set(types)].join(', '))), el('td', { class: 'break' }, result(l)),
+        el('td', { class: 'num' }, l.times.toLocaleString()), el('td', { class: 'nowrap' }, dateTime(l.last_seen)));
+    }), text.value.trim() || which.value ? 'No lookup matches.' : 'None seen yet.'));
+    more.replaceChildren(...(r.total > r.lookups.length ? [el('span', { class: 'muted' }, `Latest ${r.lookups.length} of ${r.total.toLocaleString()} names`),
+      limit < 1000 && el('button', { onclick: () => { limit = Math.min(1000, limit * 4); load(); } }, 'Show more')].filter(Boolean) : []));
+  };
+  text.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 300); });
+  which.addEventListener('change', load);
+  const refresh = setInterval(() => { if (view !== state.view) clearInterval(refresh); else if (!document.hidden) load(); }, 10000);
+  return load();
 }
 
 const place = (x) => [x.country, x.as_org].filter(Boolean).join(' · ');
@@ -507,6 +548,7 @@ async function flowView(id) {
     const info = [['Client', party(f.client_device, f.client, f.client_port)], ['Server', party(f.server_device, f.server, f.server_port, f.domain)],
       ['Protocol', `${f.app} over ${f.transport}`], ['Protection', { yes: 'Encrypted', no: 'Plaintext', unknown: 'Unknown' }[f.encrypted]],
       ['Warning', f.sensitive && `Unencrypted ${f.sensitive.replaceAll('_', ' ')}`], ['Location', place(f)],
+      ['Lookups', f.app === 'dns' && f.client_device && el('a', { href: `#/device/${encodeURIComponent(f.client_device)}/dns` }, 'What this device looked up')],
       ['Process', f.process && `${f.process} (${f.pid})${f.user ? ' · ' + f.user : ''}`], ['State', f.active ? f.state?.replace('_', ' ') || 'active' : 'ended'],
       ['Started', `${dateTime(f.start)} (${time(f.start)})`], ['Last active', time(f.last)], ['Sent', `${bytes(f.bytes_out)} in ${f.packets_out.toLocaleString()} packets`],
       ['Received', `${bytes(f.bytes_in)} in ${f.packets_in.toLocaleString()} packets`]].filter(([, v]) => v);
@@ -704,7 +746,7 @@ function drawChart(box, pts, gran) {
 // ---- Routing ----
 
 function route() {
-  const [name, arg] = (location.hash.replace(/^#\//, '') || 'devices').split('/');
+  const [name, arg, part] = (location.hash.replace(/^#\//, '') || 'devices').split('/');
   state.view++;
   state.render = state.onAlert = null;
   closeStream();
@@ -712,7 +754,7 @@ function route() {
     if (a.getAttribute('href') === '#/' + ({ device: 'devices', flow: 'flows' }[name] || name)) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
-  const views = { devices: devicesView, flows: flowsView, alerts: alertsView, settings: settingsView, device: () => deviceView(decodeURIComponent(arg || '')), flow: () => flowView(encodeURIComponent(arg || '')) };
+  const views = { devices: devicesView, flows: flowsView, alerts: alertsView, settings: settingsView, device: () => deviceView(decodeURIComponent(arg || ''), part), flow: () => flowView(encodeURIComponent(arg || '')) };
   refreshAlertCount();
   Promise.resolve((views[name] || devicesView)()).catch((err) => {
     if (err.message !== 'signed out') main.replaceChildren(el('p', { class: 'error' }, err.message));

@@ -90,6 +90,15 @@ func describe(t *testing.T, s *store.Store) string {
 		fmt.Fprintf(&b, "flow %s %s:%d > %s:%d %s app=%s enc=%s domain=%s/%s alpn=%s state=%s pkts=%d/%d retrans=%d sensitive=%q dev=%s>%s\n", f.Transport, f.Client, f.ClientPort, f.Server, f.ServerPort,
 			f.Direction, f.App, f.Encrypted, f.Domain, f.DomainSrc, f.ALPN, f.State, f.PktsOut, f.PktsIn, f.Retrans, f.Sensitive, f.ClientDevice, f.ServerDevice)
 	}
+	for _, d := range devs {
+		ls, _, err := s.Lookups(ctx, d.ID, store.LookupQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range ls {
+			fmt.Fprintf(&b, "lookup %s %s types=%d %s %v times=%d\n", d.ID, l.Name, l.Types, l.Outcome, l.Answers, l.Times)
+		}
+	}
 	as, err := s.Alerts(ctx, "", false, 100)
 	if err != nil {
 		t.Fatal(err)
@@ -610,6 +619,65 @@ func TestRecordingPreferredOverKept(t *testing.T) {
 		return c.Kept && len(c.Recordings) == 1 && string(c.Messages[0].Data) == "password=hunter2"
 	})
 }
+
+func TestLookups(t *testing.T) {
+	respond := func(rcode, flags byte, b []byte) []byte {
+		b[2], b[3] = 0x81|flags, 0x80|rcode
+		return b
+	}
+	https := tp.RR{Name: "both.example", Type: 65, TTL: 1, Data: []byte{0, 1, 0}}
+	run := func(t *testing.T, on bool) []store.NameLookups {
+		src := &feed{make(chan []byte)}
+		e := newEngine(t, src, false, func(o *Options) { o.Config.Enrich.DNSLookups = on })
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() { _ = e.Run(ctx) })
+		port := uint16(50000)
+		ask := func(name string, typ uint16, answer []byte) {
+			port++
+			src.ch <- tp.UDP(tp.Laptop, tp.Router, port, 53, tp.DNS(name, typ))
+			src.ch <- tp.UDP(tp.Router, tp.Laptop, 53, port, answer)
+		}
+		for range 3 {
+			ask("both.example", decode.TypeA, tp.DNS("both.example", decode.TypeA, tp.CNAME("both.example", "x.example", 1), tp.A("x.example", "192.0.2.1", 1), tp.A("x.example", "192.0.2.2", 1)))
+			ask("both.example", decode.TypeAAAA, respond(0, 0, tp.DNS("both.example", decode.TypeAAAA)))
+			ask("both.example", 65, tp.DNS("both.example", 65, https))
+		}
+		ask("ads.example", decode.TypeA, tp.DNS("ads.example", decode.TypeA, tp.A("ads.example", "0.0.0.0", 1)))
+		ask("ads.example", decode.TypeAAAA, tp.DNS("ads.example", decode.TypeAAAA, tp.A("ads.example", "::", 1)))
+		ask("gone.example", decode.TypeA, respond(3, 0, tp.DNS("gone.example", decode.TypeA)))
+		ask("refused.example", decode.TypeA, respond(5, 0, tp.DNS("refused.example", decode.TypeA)))
+		ask("v4only.example", decode.TypeAAAA, respond(0, 0, tp.DNS("v4only.example", decode.TypeAAAA)))
+		ask("1.2.0.192.in-addr.arpa", decode.TypePTR, tp.DNS("1.2.0.192.in-addr.arpa", decode.TypePTR, tp.PTR("1.2.0.192.in-addr.arpa", "host.example")))
+		ask("large.example", decode.TypeA, respond(0, 2, tp.DNS("large.example", decode.TypeA))) // asked again over TCP
+		src.ch <- tp.UDP(tp.Router, tp.Laptop, 53, 60000, tp.DNS("forged.example", decode.TypeA, tp.A("forged.example", "192.0.2.9", 1)))
+		cancel()
+		wg.Wait()
+		return must2(e.Store().Lookups(context.Background(), tp.Laptop.MAC.String(), store.LookupQuery{}))
+	}
+	got := map[string]string{}
+	for _, l := range run(t, true) {
+		got[l.Name] = fmt.Sprint(l.Types, l.Outcome, l.Answers, l.Times)
+	}
+	want := map[string]string{
+		"both.example": "[1 28 65] ok [192.0.2.1 192.0.2.2] 3", "ads.example": "[1 28] blocked [0.0.0.0 ::] 1", "gone.example": "[1] missing [] 1",
+		"refused.example": "[1] failed [] 1", "v4only.example": "[28] empty [] 1", "1.2.0.192.in-addr.arpa": "[12] ok [host.example] 1",
+	}
+	for name := range want {
+		if got[name] != want[name] {
+			t.Errorf("%s: %s, want %s", name, got[name], want[name])
+		}
+		delete(got, name)
+	}
+	if len(got) > 0 {
+		t.Errorf("unexpected lookups %v", got)
+	}
+	if l := run(t, false); len(l) != 0 {
+		t.Errorf("stored although it is off: %+v", l)
+	}
+}
+
+func must2[T any](v T, _ int, err error) T { return must(v, err) }
 
 func TestClear(t *testing.T) {
 	src := &feed{make(chan []byte)}

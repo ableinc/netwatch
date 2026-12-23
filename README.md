@@ -275,6 +275,7 @@ How long data is kept in the database. All are in days, at least 1.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `storage.flow_days` | `7` | Individual flows. This takes most of the space. |
+| `storage.lookup_days` | `7` | Names a device looked up, counted from the last time. See [DNS lookups](#dns-lookups). |
 | `storage.minute_days` | `7` | Traffic per minute, for the short charts. |
 | `storage.hour_days` | `90` | Traffic per hour, rankings (top domains, countries, …) and lists of destinations. |
 | `storage.day_days` | `730` | Traffic per day. |
@@ -348,6 +349,7 @@ netwatch finds devices by listening. Active discovery also sends packets, and fi
 | `enrich.geoip` | `true` | Look up countries and network operators, on this machine. See [GeoIP](#geoip-countries-and-network-operators). |
 | `enrich.geoip_country` | built-in | `.mmdb` file that replaces the built-in countries. |
 | `enrich.geoip_asn` | built-in | `.mmdb` file that replaces the built-in network operators. |
+| `enrich.dns_lookups` | `true` | Store which names each device looks up. See [DNS lookups](#dns-lookups). |
 | `enrich.dns_cache` | `20000` | DNS answers remembered to name addresses. |
 | `process.enabled` | `true` | Endpoint mode: show which process a flow belongs to. See [endpoint](#endpoint) for the privileges this needs. |
 | `conntrack.enabled` | `true` | Gateway mode: recover the LAN address behind address translation. |
@@ -566,10 +568,32 @@ plaintext:
   keep: 24h
 ```
 
+## DNS lookups
+
+The page of a device lists the names it asked a DNS server for: the result, how often, and when
+last. That includes names it never connected to and lookups that did not work, which the flows do not show.
+
+| Result | Meaning |
+| --- | --- |
+| an address | The latest answer. Addresses of the same name are listed together. |
+| blocked | The answer was `0.0.0.0` or `::`, as Pi-hole and similar DNS servers send. Blockers that answer in another way show as "doesn't exist" or as an address. |
+| doesn't exist | There is no such name. Many of these can point to a misconfigured device, or to malware. |
+| server error or refused | The DNS server could not or would not answer. |
+| No address or other data | The name exists, but not with what was asked for, such as an IPv6 address. |
+
+- **Encrypted DNS cannot be seen.** Many browsers and phones use DNS over HTTPS or TLS.
+- You see lookups that pass the monitored interface. In endpoint mode those are mainly this machine's own.
+- A DNS server on your network, such as Pi-hole, also lists what it looks up for others.
+- A lookup that asks for IPv4 and IPv6 at once counts as one. Those that got no answer at all are not listed.
+- One line per name is kept for 7 days after it was last asked for, for up to 10,000 names and types per device.
+
+This is close to a browsing history. `enrich.dns_lookups: false` turns it off, and `storage.lookup_days`
+sets how long it is kept.
+
 ## Clearing data
 
 *Clear data* on the Devices and Flows pages deletes everything netwatch has stored about your network, after
-asking for confirmation: all devices with their labels and notes, flows, totals, kept content and
+asking for confirmation: all devices with their labels and notes, flows, DNS lookups, totals, kept content and
 alerts. netwatch then starts over as on a new network, so devices reappear without "new device"
 alerts and get a new learning period. Alert rules and recordings (`pcap/`) stay. This cannot be undone.
 

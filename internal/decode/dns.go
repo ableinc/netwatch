@@ -41,7 +41,9 @@ type DNSRecord struct {
 type DNSMessage struct {
 	ID        uint16
 	Response  bool
+	Truncated bool // the full answer has to be asked for over TCP
 	RCode     uint8
+	Answers   int // size of the answer section, including types that are not in Records
 	Questions []DNSQuestion
 	Records   []DNSRecord // answer, authority and additional sections
 }
@@ -53,7 +55,7 @@ func ParseDNS(b []byte) (*DNSMessage, error) {
 		return nil, ErrTruncated
 	}
 	flags := binary.BigEndian.Uint16(b[2:])
-	m := &DNSMessage{ID: binary.BigEndian.Uint16(b), Response: flags&0x8000 != 0, RCode: uint8(flags & 0xf)}
+	m := &DNSMessage{ID: binary.BigEndian.Uint16(b), Response: flags&0x8000 != 0, Truncated: flags&0x0200 != 0, Answers: int(binary.BigEndian.Uint16(b[6:])), RCode: uint8(flags & 0xf)}
 	if op := flags >> 11 & 0xf; op != 0 {
 		return nil, errMalformed
 	}

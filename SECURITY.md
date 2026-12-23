@@ -12,6 +12,7 @@ page rather than a public issue.
 | Device MAC, IPs, hostnames, vendor, announced services, your labels | `netwatch.db` | until deleted |
 | Flows: addresses, ports, byte and packet counts, timings, protocol | `netwatch.db` | 7 days |
 | Names contacted: DNS answers, TLS/QUIC server name, HTTP `Host` | `netwatch.db` | 7 days in flows, 90 days in rankings |
+| Names each device looked up in DNS, with the result, a count and times | `netwatch.db` | 7 days; `enrich.dns_lookups: false` turns it off |
 | Country and network operator of remote addresses | `netwatch.db` | 7 days in flows, 90 days in rankings; per-device lists used by alerts until deleted |
 | Bandwidth totals | `netwatch.db` | 7 days (minutes) to 2 years (days) |
 | Process and user names (endpoint mode) | `netwatch.db` | 7 days |

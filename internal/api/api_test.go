@@ -148,6 +148,8 @@ func TestEndpoints(t *testing.T) {
 		{"GET", "/api/v1/devices/" + laptop + "/top?range=17000h", "", 200, `"country":"US"`},
 		{"GET", "/api/v1/devices/" + laptop + "/destinations", "", 200, `"country":"US"`},
 		{"GET", "/api/v1/flows?range=17000h&encrypted=no&q=cam", "", 200, `"sensitive":"password"`},
+		{"GET", "/api/v1/devices/" + laptop + "/lookups?q=example.com", "", 200, `"name":"www.example.com","types":[1],"outcome":"ok","answers":["93.184.216.34"]`},
+		{"GET", "/api/v1/devices/" + laptop + "/lookups?problems=1", "", 200, `"lookups":[]`},
 		{"GET", "/api/v1/flows/live", "", 200, "[]"},
 		{"GET", "/api/v1/alerts?unacked=1", "", 200, "new_device"},
 		{"POST", "/api/v1/alerts/x/ack", "", 400, ""},

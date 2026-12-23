@@ -19,6 +19,7 @@ mode: endpoint
 #     tcp_ports: []        # e.g. [22, 80, 443]; full connections, known devices only
 
 # enrich:
+#   dns_lookups: true    # false: do not store which names devices look up
 #   geoip: true          # built-in countries and network operators
 #   geoip_country: /etc/netwatch/GeoLite2-Country.mmdb   # replaces the built-in countries
 #   geoip_asn: /etc/netwatch/GeoLite2-ASN.mmdb           # replaces the built-in operators
@@ -30,6 +31,7 @@ mode: endpoint
 
 # storage:
 #   flow_days: 7
+#   lookup_days: 7     # names devices looked up; see enrich.dns_lookups
 
 # plaintext:             # limits for devices where you turn on "Keep plaintext"
 #   enabled: true        # false: cannot be turned on for any device

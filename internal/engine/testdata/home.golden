@@ -25,6 +25,8 @@ flow udp 192.168.1.60:5353 > 224.0.0.251:5353 multicast app=mdns enc=no domain=/
 flow tcp 192.168.1.61:53002 > 198.51.100.40:443 outbound app=https enc=yes domain=tv.example.com/sni alpn= state=closed pkts=6/6 retrans=0 sensitive="" dev=02:1b:2f:aa:00:60@192.168.1.61>
 flow udp 0.0.0.0:68 > 255.255.255.255:67 multicast app=dhcp enc=no domain=/ alpn= state= pkts=1/0 retrans=0 sensitive="" dev=02:1b:2f:aa:00:60>
 flow tcp 192.168.1.62:53003 > 198.51.100.41:443 outbound app=https enc=yes domain=games.example.com/sni alpn= state=closed pkts=6/9 retrans=0 sensitive="" dev=f0:18:98:aa:00:62>
+lookup a4:83:e7:aa:00:10 www.example.com types=[1] ok [93.184.216.34] times=1
+lookup 24:0a:c4:aa:00:30 cam.example.cn types=[1] ok [203.0.113.9] times=1
 alert 0s unusual_resolver warning "Espressif Inc. (24:0a:c4:aa:00:30) uses DNS server 8.8.8.8"
 alert 0s sensitive_plaintext high "Unencrypted password between Espressif Inc. (24:0a:c4:aa:00:30) and cam.example.cn"
 alert 20m0s new_device warning "New device: da:a1:19:aa:00:50"

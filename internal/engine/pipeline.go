@@ -108,10 +108,11 @@ type message struct {
 	resolvers []netip.Addr
 	prefixes  []netip.Prefix
 	content   []store.Packet
+	lookups   []lookup
 }
 
 func (m *message) empty() bool {
-	return len(m.sightings)+len(m.exports)+len(m.resolvers)+len(m.prefixes)+len(m.content) == 0
+	return len(m.sightings)+len(m.exports)+len(m.resolvers)+len(m.prefixes)+len(m.content)+len(m.lookups) == 0
 }
 
 type touchKey struct {
@@ -241,6 +242,12 @@ func (w *worker) packet(data []byte, m meta) {
 		return
 	}
 	f, fromClient, isNew := w.table.Update(p, w.export)
+	// Without a query from the client, anyone could make up lookups.
+	if dns != nil && p.SrcPort == 53 && !fromClient && f.PktsOut > 0 && w.e.opts.Config.Enrich.DNSLookups {
+		if l, ok := newLookup(p, dns); ok {
+			w.msg.lookups = append(w.msg.lookups, l)
+		}
+	}
 	if isNew {
 		enrich.Start(f)
 		w.e.opts.Proc.Kick()

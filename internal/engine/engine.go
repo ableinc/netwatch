@@ -196,7 +196,7 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 }
 
 func newBatch() *store.Batch {
-	return &store.Batch{Rollups: map[store.RollupKey]store.Traffic{}, Tops: map[store.TopKey]store.Traffic{}, Dests: map[store.DestKey]store.Contact{}}
+	return &store.Batch{Rollups: map[store.RollupKey]store.Traffic{}, Tops: map[store.TopKey]store.Traffic{}, Dests: map[store.DestKey]store.Contact{}, Lookups: map[store.LookupKey]store.Lookup{}}
 }
 
 // Run captures until ctx is cancelled or the source ends, then drains every
@@ -246,7 +246,7 @@ func (e *Engine) brain() {
 				return
 			}
 			e.handle(&m)
-			if len(e.pending.Flows)+len(e.pending.Tops) >= flushEntries || e.content >= contentFlush {
+			if len(e.pending.Flows)+len(e.pending.Tops)+len(e.pending.Lookups) >= flushEntries || e.content >= contentFlush {
 				e.flush()
 			}
 		case done := <-e.clears:
@@ -321,6 +321,9 @@ func (e *Engine) handle(m *message) {
 		if len(e.pending.Moves) > 0 {
 			e.flush() // what follows may use the old id for another device
 		}
+	}
+	for i := range m.lookups {
+		e.lookup(&m.lookups[i])
 	}
 	for i := range m.content {
 		e.content += len(m.content[i].Data)

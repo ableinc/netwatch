@@ -77,6 +77,12 @@ var migrations = []string{
 		id INTEGER PRIMARY KEY, flow INTEGER NOT NULL, ts INTEGER NOT NULL, flags INTEGER NOT NULL, seq INTEGER NOT NULL, len INTEGER NOT NULL, data BLOB NOT NULL
 	);
 	CREATE INDEX content_flow ON content(flow);`,
+	`CREATE TABLE lookups (
+		device TEXT NOT NULL, name TEXT NOT NULL, type INTEGER NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+		times INTEGER NOT NULL, outcome INTEGER NOT NULL, answers TEXT NOT NULL,
+		PRIMARY KEY (device, name, type)
+	) WITHOUT ROWID;
+	CREATE INDEX lookups_age ON lookups(last_seen);`,
 }
 
 // Store is the database handle.
@@ -213,6 +219,7 @@ type Batch struct {
 	Alerts  []alerts.Alert // IDs are filled in
 	Learned []alerts.Learned
 	Content []Packet
+	Lookups map[LookupKey]Lookup
 	Moves   []Move // applied last
 }
 
@@ -227,7 +234,7 @@ type Move struct {
 
 // Empty reports whether there is nothing to write.
 func (b *Batch) Empty() bool {
-	return len(b.Devices)+len(b.Flows)+len(b.Rollups)+len(b.Tops)+len(b.Dests)+len(b.Alerts)+len(b.Learned)+len(b.Content)+len(b.Moves) == 0
+	return len(b.Devices)+len(b.Flows)+len(b.Rollups)+len(b.Tops)+len(b.Dests)+len(b.Alerts)+len(b.Learned)+len(b.Content)+len(b.Lookups)+len(b.Moves) == 0
 }
 
 const flowCols = `id, start, last, client_dev, server_dev, client, server, client_port, server_port, transport, direction, app, domain, domain_src,
@@ -355,6 +362,16 @@ func (s *Store) Write(ctx context.Context, b *Batch) (err error) {
 	}); err != nil {
 		return err
 	}
+	if err = each(len(b.Lookups), `INSERT INTO lookups VALUES (?,?,?,?,?,?,?,?)`+addLookup, func(x exec) error {
+		for k, l := range b.Lookups {
+			if _, err := x(k.Device, k.Name, k.Type, l.First.UnixMilli(), l.Last.UnixMilli(), int64(l.Times), uint8(l.Outcome), l.Answers); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	for _, m := range b.Moves {
 		if err = m.apply(ctx, tx); err != nil {
 			return err
@@ -388,9 +405,10 @@ func (m Move) apply(ctx context.Context, tx *sql.Tx) error {
 				bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out, flows=flows+excluded.flows`, both},
 			{`INSERT INTO destinations (device, dest, first_seen, last_seen, country, as_org)
 				SELECT ?, dest, first_seen, last_seen, country, as_org FROM destinations WHERE device=? ON CONFLICT DO UPDATE SET ` + newerDest, both},
+			{`INSERT INTO lookups SELECT ?, name, type, first_seen, last_seen, times, outcome, answers FROM lookups WHERE device=?` + addLookup, both},
 			{`INSERT OR IGNORE INTO learned SELECT ?, kind, key FROM learned WHERE device=?`, both},
 		}
-		for _, t := range []string{"rollups", "tops", "destinations", "learned"} {
+		for _, t := range []string{"rollups", "tops", "destinations", "lookups", "learned"} {
 			todo = append(todo, stmt{"DELETE FROM " + t + " WHERE device=?", []any{m.From}})
 		}
 		todo = append(todo, stmt{"DELETE FROM devices WHERE id=?", []any{m.From}})
@@ -667,7 +685,7 @@ func (s *Store) Clear(ctx context.Context, settings ...string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // does nothing after a commit
-	for _, t := range []string{"devices", "flows", "rollups", "tops", "destinations", "alerts", "learned", "content"} {
+	for _, t := range []string{"devices", "flows", "rollups", "tops", "destinations", "alerts", "learned", "content", "lookups"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 			return err
 		}
@@ -704,6 +722,9 @@ func (s *Store) Retain(ctx context.Context, now time.Time, c config.Storage) err
 		{"DELETE FROM rollups WHERE gran='d' AND ts < ?", []any{ago(c.DayDays).Unix()}},
 		{"DELETE FROM tops WHERE hour < ?", []any{ago(c.HourDays).Unix()}},
 		{"DELETE FROM destinations WHERE last_seen < ?", []any{ago(c.HourDays).UnixMilli()}},
+		{"DELETE FROM lookups WHERE last_seen < ?", []any{ago(c.LookupDays).UnixMilli()}},
+		{`DELETE FROM lookups WHERE (device, name, type) IN (SELECT device, name, type FROM
+			(SELECT device, name, type, row_number() OVER (PARTITION BY device ORDER BY last_seen DESC) AS n FROM lookups) WHERE n > ?)`, []any{maxLookups}},
 		{"DELETE FROM alerts WHERE ts < ?", []any{ago(c.AlertDays).UnixMilli()}},
 	} {
 		if _, err := s.w.ExecContext(ctx, d.q, d.args...); err != nil {

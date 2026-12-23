@@ -63,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 		"GET /api/v1/devices/{id}/bandwidth":    s.bandwidth,
 		"GET /api/v1/devices/{id}/top":          s.top,
 		"GET /api/v1/devices/{id}/destinations": s.destinations,
+		"GET /api/v1/devices/{id}/lookups":      s.lookups,
 		"GET /api/v1/flows/live":                s.liveFlows,
 		"GET /api/v1/flows":                     s.storedFlows,
 		"GET /api/v1/flows/{id}/content":        s.flowContent,
@@ -249,6 +250,13 @@ func (s *Server) top(w http.ResponseWriter, r *http.Request) {
 func (s *Server) destinations(w http.ResponseWriter, r *http.Request) {
 	d, err := s.engine.Store().Destinations(r.Context(), r.PathValue("id"), intParam(r, "limit", 50, 1000))
 	s.reply(w, d, err)
+}
+
+func (s *Server) lookups(w http.ResponseWriter, r *http.Request) {
+	l, total, err := s.engine.Store().Lookups(r.Context(), r.PathValue("id"),
+		store.LookupQuery{Text: r.FormValue("q"), Problems: r.FormValue("problems") == "1", Limit: intParam(r, "limit", 50, 1000)})
+	on, keep := s.engine.Lookups()
+	s.reply(w, map[string]any{"enabled": on, "days": int(keep.Hours() / 24), "total": total, "lookups": l}, err)
 }
 
 func (s *Server) liveFlows(w http.ResponseWriter, r *http.Request) {
