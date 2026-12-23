@@ -327,8 +327,9 @@ its content. HTTP/1 requests and responses are shown with headers and bodies, ch
 deflate bodies decoded; "Show as sent" and other protocols show each side's data as text, or
 as bytes if it is not text.
 
-Without a [recording](#recording-a-device) there is no content to show, and past traffic cannot be
-recovered:
+Plaintext means that content could be read, not that netwatch has it. Without a
+[recording](#recording-a-device) there is none to show. A recording covers what is sent while it
+runs, so past traffic cannot be recovered:
 
 1. Open a flow of the device, tick the authorization box and start a recording.
 2. Repeat what caused the flow. It shows up as a new flow; click it. Its content appears while the

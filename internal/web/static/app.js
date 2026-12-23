@@ -407,9 +407,30 @@ function conversation(c, full, opened) {
   ].flat().filter(Boolean);
 }
 
+// isRecording tells whether a recording of either end of a flow is running.
+function isRecording(f) {
+  const ends = [f.client_device, f.server_device].filter(Boolean);
+  return (state.status?.capturing || []).some((c) => ends.some((id) => id === c.device || (state.devices.get(id)?.former_ids || []).includes(c.device)));
+}
+
+// noContent explains why there is nothing to show of a flow that is not encrypted.
+function noContent(c) {
+  const f = c.flow;
+  const live = f.active && !['closed', 'reset'].includes(f.state);
+  if (state.status?.replay) return ['The file being read has no data of this flow.'];
+  if (c.recordings.length > 0) return ['This flow was recorded, but no data was sent in it' + (live ? ' so far.' : '.'), 'The recording only has packets that open, maintain or close the connection.'];
+  if (isRecording(f)) {
+    return live ? ['Recording now, waiting for data.', 'Nothing was sent in this flow since the recording started. New data shows up here. If you repeat what caused this flow, look for a new entry on the Flows page.']
+      : ['This flow was not recorded, so its content is gone.', 'A recording is running now. Repeat what caused this flow, then open the new entry on the Flows page.'];
+  }
+  return [live ? 'The content of this flow is not being recorded.' : 'This flow was not recorded, so its content is gone.',
+    'netwatch only keeps metadata unless you record a device. A recording covers what is sent from then on, not what was sent before. To see content, start one below, repeat what caused this flow, then open the new entry on the Flows page.'];
+}
+
 async function flowView(id) {
   const view = state.view;
   if (!state.devices.size) setDevices(await api('devices'));
+  if (!state.status) setStatus(await api('status'));
   if (view !== state.view) return;
   const title = el('h1', {}, 'Flow'), details = el('section', { class: 'panel' }), box = el('div'), record = el('section', { class: 'panel' });
   const full = new Set(), opened = {};
@@ -431,9 +452,8 @@ async function flowView(id) {
     details.replaceChildren(el('h2', {}, 'Details'), el('dl', {}, info.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])));
 
     const encrypted = f.encrypted === 'yes' && el('p', {}, 'This flow is encrypted. netwatch does not break encryption, so what was said cannot be shown.');
-    const nothing = f.active && !['closed', 'reset'].includes(f.state) ? 'Nothing of this flow has been recorded so far.' : 'This flow was not recorded, so its content is gone.';
-    box.replaceChildren(...[encrypted, c.messages.length > 0 ? conversation(c, full, opened) : !encrypted && el('p', {}, nothing),
-      c.messages.length === 0 && !encrypted && el('p', { class: 'muted' }, 'netwatch only keeps metadata unless you record a device. To see content, start a recording below, then repeat what caused this flow. It will show up as a new flow.'),
+    const [nothing, hint] = noContent(c);
+    box.replaceChildren(...[encrypted, c.messages.length > 0 ? conversation(c, full, opened) : !encrypted && [el('p', {}, nothing), hint && el('p', { class: 'muted' }, hint)],
       ].flat(Infinity).filter(Boolean));
 
     const device = state.devices.get(f.client_device) || state.devices.get(f.server_device);
@@ -454,7 +474,7 @@ async function flowView(id) {
       if (view !== state.view) return;
       misses = 0;
       active = c.flow.active;
-      const now = JSON.stringify(c);
+      const now = JSON.stringify([c, isRecording(c.flow)]);
       if (now !== shown && !state.pressed && getSelection().isCollapsed) { shown = now; render(c); }
     } catch (err) {
       if (view !== state.view || err.message === 'signed out') return;
@@ -463,8 +483,8 @@ async function flowView(id) {
         return;
       }
     }
-    if (!active && misses === 0 && !(state.status?.capturing || []).length) return;
-    await new Promise((r) => setTimeout(r, 3000));
+    // Nothing about a flow that ended changes until a recording starts.
+    do await new Promise((r) => setTimeout(r, 3000)); while (!active && misses === 0 && view === state.view && !(state.status?.capturing || []).length);
   }
 }
 
