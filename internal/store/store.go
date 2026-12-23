@@ -619,6 +619,12 @@ func (s *Store) AckAlert(ctx context.Context, id int64) error {
 	return nil
 }
 
+// ClearAlerts deletes all alerts.
+func (s *Store) ClearAlerts(ctx context.Context) error {
+	_, err := s.w.ExecContext(ctx, "DELETE FROM alerts")
+	return err
+}
+
 // Learned returns what is already considered normal per device.
 func (s *Store) Learned(ctx context.Context) ([]alerts.Learned, error) {
 	var out []alerts.Learned

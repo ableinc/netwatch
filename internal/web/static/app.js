@@ -563,7 +563,10 @@ async function alertsView() {
       el('td', {}, a.acked ? el('span', { class: 'muted' }, 'Read') : el('button', { onclick: () => api(`alerts/${a.id}/ack`, { method: 'POST' }).then(load) }, 'Mark read')))),
     'No alerts. New devices and unusual behaviour will show up here.'));
   };
-  main.replaceChildren(el('h1', {}, 'Alerts'), el('div', { class: 'row' }, el('button', { onclick: () => api('alerts/all/ack', { method: 'POST' }).then(load) }, 'Mark all read')), box);
+  const clear = el('button', { class: 'danger', onclick: () => confirmed('Clear all alerts?', [
+    'This permanently deletes all alerts, read and unread. It cannot be undone.', 'Devices, flows and alert rules stay. New alerts will show up here as usual.'],
+  'Clear alerts', async () => { await api('alerts', { method: 'DELETE' }); await load(); }) }, 'Clear');
+  main.replaceChildren(el('h1', {}, 'Alerts'), el('div', { class: 'row' }, el('button', { onclick: () => api('alerts/all/ack', { method: 'POST' }).then(load) }, 'Mark all read'), clear), box);
   state.onAlert = load;
   await load();
   openStream();

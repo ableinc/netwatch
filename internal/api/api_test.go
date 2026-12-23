@@ -168,6 +168,27 @@ func TestEndpoints(t *testing.T) {
 	}
 }
 
+func TestClearAlerts(t *testing.T) {
+	_, h := server(t)
+	if w := do(h, "GET", "/api/v1/alerts", ""); !strings.Contains(w.Body.String(), "new_device") {
+		t.Fatalf("no alerts to clear: %s", w.Body)
+	}
+	if w := do(h, "DELETE", "/api/v1/alerts", "", func(r *http.Request) { r.Header.Del("Authorization") }); w.Code != 401 {
+		t.Errorf("without a token: %d", w.Code)
+	}
+	for range 2 { // clearing nothing is fine
+		if w := do(h, "DELETE", "/api/v1/alerts", ""); w.Code != 200 {
+			t.Errorf("%d %s", w.Code, w.Body)
+		}
+	}
+	if w := do(h, "GET", "/api/v1/alerts", ""); w.Body.String() != "[]" {
+		t.Errorf("alerts left: %s", w.Body)
+	}
+	if w := do(h, "GET", "/api/v1/devices", ""); !strings.Contains(w.Body.String(), "anna-macbook") {
+		t.Error("devices were cleared too")
+	}
+}
+
 func TestClearData(t *testing.T) {
 	_, h := server(t)
 	if w := do(h, "DELETE", "/api/v1/data", "", header("Sec-Fetch-Site", "cross-site")); w.Code != 403 {

@@ -367,6 +367,9 @@ asking for confirmation: all devices with their labels and notes, flows, totals,
 alerts. netwatch then starts over as on a new network, so devices reappear without "new device"
 alerts and get a new learning period. Alert rules and recordings (`pcap/`) stay. This cannot be undone.
 
+*Clear* on the Alerts page deletes only the alerts, also after confirmation. What netwatch learned stays,
+so clearing does not bring back alerts about things it has already reported as new.
+
 ## Limitations
 
 - Flow content is limited to 1 MB per flow; the recording has the rest. HTTP/2 and brotli or zstd

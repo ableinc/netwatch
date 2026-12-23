@@ -68,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 		"GET /api/v1/flows/{id}/content":        s.flowContent,
 		"GET /api/v1/export":                    s.export,
 		"GET /api/v1/alerts":                    s.alerts,
+		"DELETE /api/v1/alerts":                 s.clearAlerts,
 		"POST /api/v1/alerts/{id}/ack":          s.ackAlert,
 		"DELETE /api/v1/data":                   s.clearData,
 		"GET /api/v1/settings":                  s.settings,
@@ -291,6 +292,10 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 	a, err := s.engine.Store().Alerts(r.Context(), r.FormValue("device"), r.FormValue("unacked") == "1", intParam(r, "limit", 200, 1000))
 	s.reply(w, a, err)
+}
+
+func (s *Server) clearAlerts(w http.ResponseWriter, r *http.Request) {
+	s.reply(w, map[string]bool{"ok": true}, s.engine.Store().ClearAlerts(r.Context()))
 }
 
 func (s *Server) ackAlert(w http.ResponseWriter, r *http.Request) {
