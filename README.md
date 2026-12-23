@@ -294,6 +294,21 @@ tshark -r camera.pcap -Y http.request \
 tshark -r camera.pcap -q -z follow,tcp,ascii,0
 ```
 
+**"You don't have permission to read the file"**, although it is yours: Ubuntu's AppArmor profile
+for tshark blocks files in your home directory, even with `sudo`. Let the shell open the file instead;
+this works with all the commands above:
+
+```sh
+tshark -r - < camera.pcap
+```
+
+Or allow tshark to read your own `.pcap` and `.pcapng` files in your home directory permanently:
+
+```sh
+echo 'owner @{HOME}/**.pcap{,ng} r,' | sudo tee -a /etc/apparmor.d/local/tshark
+sudo apparmor_parser -r /etc/apparmor.d/tshark
+```
+
 netwatch can read recordings back too: `netwatch run --read camera.pcap` shows the file in the web
 UI (add `--listen 127.0.0.1:8081` if netwatch is already running). Files saved by Wireshark
 are usually pcapng; convert them first with `editcap -F pcap in.pcapng out.pcap`.
