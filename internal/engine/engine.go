@@ -187,7 +187,7 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 }
 
 func newBatch() *store.Batch {
-	return &store.Batch{Rollups: map[store.RollupKey]store.Traffic{}, Tops: map[store.TopKey]store.Traffic{}, Dests: map[store.DestKey][2]time.Time{}}
+	return &store.Batch{Rollups: map[store.RollupKey]store.Traffic{}, Tops: map[store.TopKey]store.Traffic{}, Dests: map[store.DestKey]store.Contact{}}
 }
 
 // Run captures until ctx is cancelled or the source ends, then drains every
@@ -343,12 +343,15 @@ func (e *Engine) rollup(r *flows.Record, x *flows.Export) {
 		e.count(r.ClientDevice, r, out, r.Server)
 		if r.Direction != flows.DirMulticast {
 			k := store.DestKey{Device: r.ClientDevice, Dest: cmp.Or(r.Domain, r.Server.String())}
-			t, ok := e.pending.Dests[k]
+			c, ok := e.pending.Dests[k]
 			if !ok {
-				t[0] = r.Start
+				c.First = r.Start
 			}
-			t[1] = r.Last
-			e.pending.Dests[k] = t
+			c.Last = r.Last
+			if r.Country != "" || r.ASOrg != "" {
+				c.Country, c.ASOrg = r.Country, r.ASOrg
+			}
+			e.pending.Dests[k] = c
 		}
 	}
 	if r.ServerDevice != "" && r.ServerDevice != r.ClientDevice {
@@ -522,6 +525,14 @@ func (e *Engine) LiveFlows(filter flows.Filter, limit int) []flows.Record {
 		}
 	}
 	return out
+}
+
+// Location looks up an address outside the local network.
+func (e *Engine) Location(a netip.Addr) enrich.Location {
+	if e.nets.IsLocal(a) {
+		return enrich.Location{}
+	}
+	return e.opts.GeoIP.Lookup(a)
 }
 
 // GeoSources describes the location data in use.

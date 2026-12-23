@@ -176,7 +176,12 @@ flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
 ## GeoIP: countries and network operators
 
 netwatch shows the country and network operator (ASN) of internet addresses. All lookups happen on
-your machine, and netwatch never downloads data itself. There are two ways to use it.
+your machine, and netwatch never downloads data itself.
+
+You find it in the *Location* column of the Flows page and in the details of a flow. A device's page has
+*Top countries* and shows the location of its top and newest destinations. The search box on the Flows page
+takes country codes (`US`) and operators (`Cloudflare`), and CSV exports have columns for both. Local
+addresses have no location. There are two sources for the data.
 
 ### Built-in data (default)
 
@@ -310,7 +315,9 @@ sudo apparmor_parser -r /etc/apparmor.d/tshark
 ```
 
 netwatch can read recordings back too: `netwatch run --read camera.pcap` shows the file in the web
-UI (add `--listen 127.0.0.1:8081` if netwatch is already running). Files saved by Wireshark
+UI (add `--listen 127.0.0.1:8081` if netwatch is already running). A file does not say which public IPv6
+addresses are yours, so name your prefix to get locations and devices for them:
+`--local-nets 192.168.1.0/24,2001:db8:1::/64`. Files saved by Wireshark
 are usually pcapng; convert them first with `editcap -F pcap in.pcapng out.pcap`.
 
 ## Seeing the content of a flow

@@ -260,19 +260,25 @@ async function deviceView(id) {
   bandwidth(chart, id, 'Bandwidth', async (range) => {
     const [t, dest] = await Promise.all([api(`${path}/top?range=${range}`), api(`${path}/destinations?limit=10`)]);
     if (view !== state.view) return;
-    tops.replaceChildren(ranking('Top domains', t.domain), ranking('Top destinations', t.dest), ranking('Protocols', t.app),
+    tops.replaceChildren(ranking('Top domains', t.domain), ranking('Top destinations', t.dest), ranking('Top countries', t.country, (c) => countryName(c.key)), ranking('Protocols', t.app),
       el('section', { class: 'panel' }, el('h2', {}, 'Newest destinations'), table(['Destination', 'First seen'],
-        dest.map((x) => el('tr', {}, el('td', { class: 'break' }, x.destination), el('td', {}, dateTime(x.first_seen)))), 'None yet.')));
+        dest.map((x) => el('tr', {}, el('td', { class: 'break' }, x.destination, place(x) && el('span', { class: 'sub' }, place(x))), el('td', {}, dateTime(x.first_seen)))), 'None yet.')));
   });
   captureControls(captures, d);
   openStream({ flows: 1, device: id }, (f) => flowBox.replaceChildren(flowTable(f, id)));
 }
 
-function ranking(title, items) {
+const place = (x) => [x.country, x.as_org].filter(Boolean).join(' · ');
+
+function countryName(code) {
+  try { return `${new Intl.DisplayNames(undefined, { type: 'region' }).of(code)} (${code})`; } catch { return code; }
+}
+
+function ranking(title, items, name = (t) => t.key) {
   const max = Math.max(1, ...items.map((t) => t.bytes_in + t.bytes_out));
   return el('section', { class: 'panel' }, el('h2', {}, title), table(['Name', { name: 'Received', num: 1 }, { name: 'Sent', num: 1 }], items.map((t) => {
     const w = Math.max(1, 100 * (t.bytes_in + t.bytes_out) / max);
-    return el('tr', {}, el('td', { class: 'break' }, t.key, el('div', { class: 'bar', 'aria-hidden': 'true' }, svg('svg', {}, svg('rect', { width: w + '%', height: 4, rx: 2 })))),
+    return el('tr', {}, el('td', { class: 'break' }, name(t), place(t) && el('span', { class: 'sub' }, place(t)), el('div', { class: 'bar', 'aria-hidden': 'true' }, svg('svg', {}, svg('rect', { width: w + '%', height: 4, rx: 2 })))),
       el('td', { class: 'num' }, bytes(t.bytes_in)), el('td', { class: 'num' }, bytes(t.bytes_out)));
   }), 'No traffic in this period.'));
 }
@@ -300,11 +306,13 @@ function flowTable(list, self) {
   const isSelf = (id) => Boolean(id && state.devices.get(id)?.self);
   const served = (f) => isSelf(f.server_device) && !isSelf(f.client_device);
   const proc = (f) => f.process && el('span', { class: 'sub' }, `${f.process} (${f.pid})${f.user ? ' · ' + f.user : ''}`);
-  return table(['Last active', 'Client', 'Server', 'Protocol', 'Protection', { name: 'Sent', num: 1 }, { name: 'Received', num: 1 }], list.map((f) => el('tr', { class: 'link', onclick: (e) => { if (!e.target.closest('a') && getSelection().isCollapsed) location.hash = '#/flow/' + f.id; } },
+  return table(['Last active', 'Client', 'Server', 'Location', 'Protocol', 'Protection', { name: 'Sent', num: 1 }, { name: 'Received', num: 1 }], list.map((f) => el('tr', { class: 'link', onclick: (e) => { if (!e.target.closest('a') && getSelection().isCollapsed) location.hash = '#/flow/' + f.id; } },
     el('td', {}, el('a', { href: '#/flow/' + f.id, 'aria-label': `Details of the flow last active at ${time(f.last)}` }, time(f.last)), f.state && el('span', { class: 'sub' }, f.state.replace('_', ' '))),
     el('td', { class: 'break' }, dev(f.client_device, f.client, f.client_port), !served(f) && proc(f)),
     el('td', { class: 'break' }, f.domain ? [f.domain, el('span', { class: 'sub' }, endpoint(f.server, f.server_port) + (f.domain_source === 'dns' ? ' · name from DNS' : ''))] : dev(f.server_device, f.server, f.server_port),
-      served(f) && proc(f), (f.country || f.as_org) && el('span', { class: 'sub' }, [f.country, f.as_org].filter(Boolean).join(' · '))),
+      served(f) && proc(f)),
+    el('td', { class: 'place' }, place(f) ? [f.country || 'Unknown', el('span', { class: 'sub' }, f.as_org)]
+      : el('span', { class: 'muted' }, ['internal', 'multicast'].includes(f.direction) ? 'Local network' : 'Unknown')),
     el('td', {}, f.app, el('span', { class: 'sub' }, f.transport)),
     el('td', {}, el('span', { class: 'tag' + (f.encrypted === 'no' ? ' warning' : '') }, enc[f.encrypted]), f.sensitive && el('span', { class: 'tag high' }, '⚠ ' + f.sensitive.replaceAll('_', ' '))),
     el('td', { class: 'num' }, bytes(f.bytes_out)), el('td', { class: 'num' }, bytes(f.bytes_in)))), 'No active flows match.');
@@ -416,7 +424,7 @@ async function flowView(id) {
     title.textContent = `${f.client_device ? deviceName(f.client_device) : f.client} → ${f.domain || (f.server_device ? deviceName(f.server_device) : f.server)}`;
     const info = [['Client', party(f.client_device, f.client, f.client_port)], ['Server', party(f.server_device, f.server, f.server_port, f.domain)],
       ['Protocol', `${f.app} over ${f.transport}`], ['Protection', { yes: 'Encrypted', no: 'Plaintext', unknown: 'Unknown' }[f.encrypted]],
-      ['Warning', f.sensitive && `Unencrypted ${f.sensitive.replaceAll('_', ' ')}`], ['Location', [f.country, f.as_org].filter(Boolean).join(' · ')],
+      ['Warning', f.sensitive && `Unencrypted ${f.sensitive.replaceAll('_', ' ')}`], ['Location', place(f)],
       ['Process', f.process && `${f.process} (${f.pid})${f.user ? ' · ' + f.user : ''}`], ['State', f.active ? f.state?.replace('_', ' ') || 'active' : 'ended'],
       ['Started', `${dateTime(f.start)} (${time(f.start)})`], ['Last active', time(f.last)], ['Sent', `${bytes(f.bytes_out)} in ${f.packets_out.toLocaleString()} packets`],
       ['Received', `${bytes(f.bytes_in)} in ${f.packets_in.toLocaleString()} packets`]].filter(([, v]) => v);

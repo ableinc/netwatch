@@ -65,6 +65,13 @@ var migrations = []string{
 		device TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (device, kind, key)
 	) WITHOUT ROWID;
 	CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;`,
+	// The latest known location of a destination, taken from stored flows at first.
+	`ALTER TABLE destinations ADD COLUMN country TEXT NOT NULL DEFAULT '';
+	ALTER TABLE destinations ADD COLUMN as_org TEXT NOT NULL DEFAULT '';
+	UPDATE destinations SET country=f.country, as_org=f.as_org FROM (
+		SELECT client_dev, iif(domain='', server, domain) AS dest, country, as_org, max(last) FROM flows
+		WHERE direction='outbound' AND (country<>'' OR as_org<>'') GROUP BY 1, 2
+	) AS f WHERE f.client_dev=destinations.device AND f.dest=destinations.dest;`,
 }
 
 // Store is the database handle.
@@ -176,8 +183,20 @@ type TopKey struct {
 	Hour              int64
 }
 
+// newerDest merges two entries for a destination. The location is that of the
+// later contact, unless it is unknown.
+const newerDest = `first_seen=min(first_seen, excluded.first_seen), last_seen=max(last_seen, excluded.last_seen),
+	(country, as_org)=(SELECT iif(n, excluded.country, country), iif(n, excluded.as_org, as_org)
+		FROM (SELECT excluded.last_seen>=last_seen AND (excluded.country<>'' OR excluded.as_org<>'') AS n))`
+
 // DestKey is a device and the domain or address it contacted.
 type DestKey struct{ Device, Dest string }
+
+// Contact is when a destination was contacted and where it was the last time.
+type Contact struct {
+	First, Last    time.Time
+	Country, ASOrg string
+}
 
 // Batch is a set of changes applied atomically. Counters are deltas.
 type Batch struct {
@@ -185,8 +204,8 @@ type Batch struct {
 	Flows   []flows.Record
 	Rollups map[RollupKey]Traffic
 	Tops    map[TopKey]Traffic
-	Dests   map[DestKey][2]time.Time // first and last contact
-	Alerts  []alerts.Alert           // IDs are filled in
+	Dests   map[DestKey]Contact
+	Alerts  []alerts.Alert // IDs are filled in
 	Learned []alerts.Learned
 	Moves   []Move // applied last
 }
@@ -286,9 +305,9 @@ func (s *Store) Write(ctx context.Context, b *Batch) (err error) {
 	}); err != nil {
 		return err
 	}
-	if err = each(len(b.Dests), `INSERT INTO destinations VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET last_seen=max(last_seen, excluded.last_seen)`, func(x exec) error {
-		for k, t := range b.Dests {
-			if _, err := x(k.Device, k.Dest, t[0].UnixMilli(), t[1].UnixMilli()); err != nil {
+	if err = each(len(b.Dests), `INSERT INTO destinations (device, dest, first_seen, last_seen, country, as_org) VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET `+newerDest, func(x exec) error {
+		for k, c := range b.Dests {
+			if _, err := x(k.Device, k.Dest, c.First.UnixMilli(), c.Last.UnixMilli(), c.Country, c.ASOrg); err != nil {
 				return err
 			}
 		}
@@ -350,8 +369,8 @@ func (m Move) apply(ctx context.Context, tx *sql.Tx) error {
 				bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out, pkts_in=pkts_in+excluded.pkts_in, pkts_out=pkts_out+excluded.pkts_out, flows=flows+excluded.flows`, both},
 			{`INSERT INTO tops SELECT ?, kind, hour, key, bytes_in, bytes_out, flows FROM tops WHERE device=? ON CONFLICT DO UPDATE SET
 				bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out, flows=flows+excluded.flows`, both},
-			{`INSERT INTO destinations SELECT ?, dest, first_seen, last_seen FROM destinations WHERE device=? ON CONFLICT DO UPDATE SET
-				first_seen=min(first_seen, excluded.first_seen), last_seen=max(last_seen, excluded.last_seen)`, both},
+			{`INSERT INTO destinations (device, dest, first_seen, last_seen, country, as_org)
+				SELECT ?, dest, first_seen, last_seen, country, as_org FROM destinations WHERE device=? ON CONFLICT DO UPDATE SET ` + newerDest, both},
 			{`INSERT OR IGNORE INTO learned SELECT ?, kind, key FROM learned WHERE device=?`, both},
 		}
 		for _, t := range []string{"rollups", "tops", "destinations", "learned"} {
@@ -515,9 +534,11 @@ type Top struct {
 	BytesIn  uint64 `json:"bytes_in"`
 	BytesOut uint64 `json:"bytes_out"`
 	Flows    uint64 `json:"flows"`
+	Country  string `json:"country,omitzero"` // of addresses; set by the API
+	ASOrg    string `json:"as_org,omitzero"`
 }
 
-// Tops ranks keys of a kind (domain, dest or app) by total bytes.
+// Tops ranks keys of a kind (domain, dest, app or country) by total bytes.
 func (s *Store) Tops(ctx context.Context, device, kind string, since time.Time, limit int) ([]Top, error) {
 	out := []Top{}
 	err := s.query(ctx, "SELECT key, sum(bytes_in), sum(bytes_out), sum(flows) FROM tops WHERE device=? AND kind=? AND hour>=? GROUP BY key ORDER BY sum(bytes_in)+sum(bytes_out) DESC, key LIMIT ?",
@@ -535,15 +556,18 @@ type Destination struct {
 	Dest  string    `json:"destination"`
 	First time.Time `json:"first_seen"`
 	Last  time.Time `json:"last_seen"`
+
+	Country string `json:"country,omitzero"` // at the last contact
+	ASOrg   string `json:"as_org,omitzero"`
 }
 
 // Destinations lists the most recently discovered destinations of a device.
 func (s *Store) Destinations(ctx context.Context, device string, limit int) ([]Destination, error) {
 	out := []Destination{}
-	err := s.query(ctx, "SELECT dest, first_seen, last_seen FROM destinations WHERE device=? ORDER BY first_seen DESC, dest LIMIT ?", []any{device, limit}, func(r *sql.Rows) error {
+	err := s.query(ctx, "SELECT dest, first_seen, last_seen, country, as_org FROM destinations WHERE device=? ORDER BY first_seen DESC, dest LIMIT ?", []any{device, limit}, func(r *sql.Rows) error {
 		var d Destination
 		var first, last int64
-		err := r.Scan(&d.Dest, &first, &last)
+		err := r.Scan(&d.Dest, &first, &last, &d.Country, &d.ASOrg)
 		d.First, d.Last = time.UnixMilli(first), time.UnixMilli(last)
 		out = append(out, d)
 		return err

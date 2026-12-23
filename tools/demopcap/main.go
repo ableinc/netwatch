@@ -38,7 +38,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	sites := []struct{ name, ip string }{{"www.example.com", "93.184.216.34"}, {"cdn.example.net", "198.51.100.20"}, {"mail.example.org", "198.51.100.30"}, {"updates.example.com", "203.0.113.80"}}
+	// Public resolvers stand in for the sites, so that the demo has locations to show.
+	sites := []struct{ name, ip string }{{"www.example.com", "93.184.216.34"}, {"cdn.example.net", "1.1.1.1"}, {"mail.example.org", "9.9.9.9"}, {"updates.example.com", "8.8.8.8"}}
 	rnd := rand.New(rand.NewPCG(1, 2))
 	port := uint16(41000)
 	joined := map[tp.Host]int{tp.Phone: 21, tp.Extender: 23, tp.TV: 23, tp.Tablet: 23} // minutes, as in the scenario

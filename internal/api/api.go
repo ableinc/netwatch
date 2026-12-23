@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -228,6 +229,13 @@ func (s *Server) top(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out[kind] = t
+	}
+	for i := range out["dest"] {
+		d := &out["dest"][i]
+		if a, err := netip.ParseAddr(d.Key); err == nil {
+			l := s.engine.Location(a)
+			d.Country, d.ASOrg = l.Country, l.ASOrg
+		}
 	}
 	send(w, out)
 }

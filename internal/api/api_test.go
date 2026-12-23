@@ -23,6 +23,7 @@ import (
 	"github.com/ableinc/netwatch/internal/config"
 	"github.com/ableinc/netwatch/internal/discovery"
 	"github.com/ableinc/netwatch/internal/engine"
+	"github.com/ableinc/netwatch/internal/enrich"
 	"github.com/ableinc/netwatch/internal/flows"
 	"github.com/ableinc/netwatch/internal/store"
 	tp "github.com/ableinc/netwatch/internal/testpkt"
@@ -46,7 +47,11 @@ func server(t *testing.T) (*Server, http.Handler) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e, err := engine.New(t.Context(), engine.Options{Config: &c, Source: src, Store: st, Replay: true, Nets: discovery.NewNets(nil, nil), Log: log})
+	geo, err := enrich.OpenGeoIP("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := engine.New(t.Context(), engine.Options{Config: &c, Source: src, Store: st, GeoIP: geo, Replay: true, Nets: discovery.NewNets(nil, nil), Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +143,9 @@ func TestEndpoints(t *testing.T) {
 		{"GET", "/api/v1/devices/" + laptop + "/bandwidth?range=17000h", "", 200, `"granularity":"d"`},
 		{"GET", "/api/v1/devices/" + laptop + "/top?range=17000h", "", 200, "www.example.com"},
 		{"GET", "/api/v1/devices/" + laptop + "/destinations", "", 200, "video.example.org"},
+		{"GET", "/api/v1/devices/" + laptop + "/top?range=17000h", "", 200, `"key":"93.184.216.34","bytes_in":`},
+		{"GET", "/api/v1/devices/" + laptop + "/top?range=17000h", "", 200, `"country":"US"`},
+		{"GET", "/api/v1/devices/" + laptop + "/destinations", "", 200, `"country":"US"`},
 		{"GET", "/api/v1/flows?range=17000h&encrypted=no&q=cam", "", 200, `"sensitive":"password"`},
 		{"GET", "/api/v1/flows/live", "", 200, "[]"},
 		{"GET", "/api/v1/alerts?unacked=1", "", 200, "new_device"},

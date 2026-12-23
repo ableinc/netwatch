@@ -46,6 +46,7 @@ tbody tr.link { cursor: pointer; }
 tbody tr.link:hover { background: var(--wash); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td.nowrap { white-space: nowrap; }
+td.place { overflow-wrap: anywhere; min-width: 110px; }
 td.break { overflow-wrap: anywhere; min-width: 140px; }
 th button { all: unset; cursor: pointer; }
 th button:focus-visible { outline: 2px solid var(--focus); }
