@@ -164,14 +164,7 @@ flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
 - **Active discovery** (`--active`): ARP requests to the interface's own subnet, at most
   20 per second, every 10 minutes. Ping and TCP connects are separate opt-ins and only
   go to devices already seen.
-- **GeoIP**: countries and network operators (ASN) are built in and looked up locally. The
-  data is as old as your netwatch release; Settings and `netwatch version` show its date.
-  netwatch never downloads anything itself.
-  - To use your own or newer data, point `enrich.geoip_country` and `enrich.geoip_asn` at
-    MaxMind-format files. Each replaces its half of the built-in data. GeoLite2 files work,
-    and so does [Merged-IP](https://github.com/NetworkCats/Merged-IP-Data): give both
-    settings the same file. Check the licence of the data you choose.
-  - `enrich.geoip: false` turns lookups off and saves about 17 MB of memory.
+- **GeoIP**: on by default with built-in data. See [GeoIP](#geoip-countries-and-network-operators).
 - **Alerts**: "contacts a new country" is on; each device gets an hour (`alerts.learning_period`)
   to establish what is normal, again when the source of country data changes. "Contacts a new
   network operator" is off by default because ordinary browsing triggers it constantly. Turn it
@@ -180,6 +173,131 @@ flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
   token unless `web.metrics_no_auth` is set.
 - Alert rules saved in the UI override the file and the defaults, also after an upgrade.
 
+## GeoIP: countries and network operators
+
+netwatch shows the country and network operator (ASN) of internet addresses. All lookups happen on
+your machine, and netwatch never downloads data itself. There are two ways to use it.
+
+### Built-in data (default)
+
+Nothing to set up. The data is part of the binary and as old as your netwatch release;
+`netwatch version` and the Settings page show its date. Upgrade netwatch to refresh it.
+
+If it was turned off, set `enrich.geoip: true` in the config file. `false` turns lookups off and
+saves about 17 MB of memory.
+
+### Your own database files
+
+Use this for newer data or another source. netwatch reads MaxMind-format (`.mmdb`) files:
+
+| Source | Files | How to get them |
+| --- | --- | --- |
+| [GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/) | `GeoLite2-Country.mmdb`, `GeoLite2-ASN.mmdb` | Free MaxMind account; download them or use MaxMind's `geoipupdate` |
+| [Merged-IP](https://github.com/NetworkCats/Merged-IP-Data) | `Merged-IP.mmdb` (about 100 MB), has both | Direct download, no account |
+
+Check the licence of the data you choose. GeoLite's requires you to keep it up to date.
+
+1. Put the files where netwatch can read them. The systemd service cannot see `/home`, so use
+   `/etc/netwatch`. For example:
+
+   ```sh
+   curl -fLO https://github.com/NetworkCats/Merged-IP-Data/releases/latest/download/Merged-IP.mmdb
+   sudo install -Dm644 Merged-IP.mmdb /etc/netwatch/Merged-IP.mmdb
+   ```
+
+2. Name them in `/etc/netwatch/netwatch.yaml`:
+
+   ```yaml
+   enrich:
+     geoip: true
+     geoip_country: /etc/netwatch/GeoLite2-Country.mmdb
+     geoip_asn: /etc/netwatch/GeoLite2-ASN.mmdb
+   ```
+
+   For Merged-IP, give both settings the same file. Each setting replaces its half of the built-in
+   data; leave one out to keep the built-in half. To try a file without editing the config, add
+   `--set enrich.geoip_country=FILE --set enrich.geoip_asn=FILE` to `netwatch run`.
+
+3. Restart netwatch (`sudo systemctl restart netwatch`). Settings → Location data shows the
+   source and date in use. If a file is missing or unreadable, netwatch does not start and says why.
+
+Restart again after updating the files. Flows already stored keep the location they were saved with.
+
+## Recording a device
+
+Normally netwatch keeps only metadata: who talked to whom, when and how much. A **recording**
+saves the complete packets of **one device for a limited time** to a pcap file. Use it to see what
+a device really sends, or to examine a problem in Wireshark.
+
+- It contains everything netwatch can see of that device, **including unencrypted passwords and
+  messages**. Only record devices you are authorized to, and treat the file as sensitive.
+- It holds only traffic from while it runs, and only what passes the monitored interface
+  (see [Modes](#modes-what-you-can-and-cannot-see)) and your `--filter`, if set.
+- Encrypted traffic is saved encrypted.
+- While it runs, every page shows a red banner with a Stop button. An alert is logged as well.
+
+Start one in either way:
+
+- **Web UI**: open the device (or one of its flows), tick the authorization box, choose a duration and
+  press *Start recording*. When it has finished, *Download* appears in the list below the button.
+- **Command line**, with netwatch running. Ctrl-C stops early and keeps what was recorded:
+
+  ```sh
+  sudo netwatch pcap --device 192.168.1.30 --duration 60s -o camera.pcap
+  sudo chown "$USER" camera.pcap      # the file is private to root otherwise
+  ```
+
+Files are kept in the `pcap` folder of the state directory (`/var/lib/netwatch/pcap`) and deleted
+after 7 days; copies you downloaded are yours to delete. The limits can be changed:
+
+```yaml
+pcap:
+  enabled: true          # false disables recording entirely
+  max_duration: 10m
+  max_bytes: 100000000   # a recording ends early at this size
+  keep_days: 7
+```
+
+### Opening recordings in Wireshark or tshark
+
+The files are ordinary pcap files, which Wireshark, tshark and tcpdump open directly. You can
+analyse them on any computer, and do not need root for it.
+
+**Wireshark**: `wireshark camera.pcap`, or File → Open. Useful places to start:
+
+- Type a display filter in the bar at the top: `dns`, `http`, `tls.handshake.type == 1`,
+  `ip.addr == 203.0.113.9`.
+- To find a flow you saw in netwatch, filter by the client port on its page: `tcp.port == 52001`.
+- Right-click a packet → Follow → TCP Stream shows the conversation as text.
+- Statistics → Conversations lists who exchanged how much.
+- File → Export Objects → HTTP saves files sent over unencrypted HTTP. Treat them as untrusted.
+
+**tshark**, Wireshark's command line version:
+
+```sh
+# Which protocols are in there, and who talked to whom?
+tshark -r camera.pcap -q -z io,phs
+tshark -r camera.pcap -q -z conv,tcp
+
+# Names looked up
+tshark -r camera.pcap -Y 'dns.flags.response == 0' -T fields -e ip.src -e dns.qry.name
+
+# Servers contacted over TLS (HTTPS)
+tshark -r camera.pcap -Y tls.handshake.extensions_server_name \
+  -T fields -e ip.dst -e tls.handshake.extensions_server_name
+
+# Unencrypted web requests
+tshark -r camera.pcap -Y http.request \
+  -T fields -e tcp.stream -e ip.dst -e http.request.method -e http.host -e http.request.uri
+
+# One conversation as text; 0 is the tcp.stream number from the previous command
+tshark -r camera.pcap -q -z follow,tcp,ascii,0
+```
+
+netwatch can read recordings back too: `netwatch run --read camera.pcap` shows the file in the web
+UI (add `--listen 127.0.0.1:8081` if netwatch is already running). Files saved by Wireshark
+are usually pcapng; convert them first with `editcap -F pcap in.pcapng out.pcap`.
+
 ## Seeing the content of a flow
 
 Click a flow on the Flows page (or on a device's page) for its details and, **if it was recorded**,
@@ -187,10 +305,10 @@ its content. HTTP/1 requests and responses are shown with headers and bodies, ch
 deflate bodies decoded; "Show as sent" and other protocols show each side's data as text, or
 as bytes if it is not text.
 
-By default netwatch throws packet contents away, so nothing can be shown for traffic from before a
-recording:
+Without a [recording](#recording-a-device) there is no content to show, and past traffic cannot be
+recovered:
 
-1. Open a flow of the device, tick the authorization box and start a recording (up to 10 minutes).
+1. Open a flow of the device, tick the authorization box and start a recording.
 2. Repeat what caused the flow. It shows up as a new flow; click it. Its content appears while the
    recording is still running and stays available as long as the recording is kept (7 days).
 
@@ -201,7 +319,6 @@ encryption. With `--read`, content comes from the file being read.
 
 - Flow content is limited to 1 MB per flow; the recording has the rest. HTTP/2 and brotli or zstd
   bodies are shown undecoded.
-
 - Encrypted traffic shows endpoints, sizes and usually a server name. Encrypted
   Client Hello hides the real name; DNS over HTTPS hides lookups.
 - Names marked "from DNS" are inferred and can be wrong on shared addresses.
