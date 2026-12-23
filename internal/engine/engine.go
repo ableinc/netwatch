@@ -49,18 +49,19 @@ func (noNAT) Original(uint8, netip.AddrPort, netip.AddrPort) (netip.Addr, bool) 
 
 // Options are the engine's collaborators. Proc, NAT and GeoIP are optional.
 type Options struct {
-	Config    *config.Config
-	Source    capture.Source
-	Store     *store.Store
-	Replay    bool // the source is a file: use packet time and never drop
-	Nets      *discovery.Nets
-	Self      []decode.MAC
-	Resolvers []netip.Addr
-	Blocklist *alerts.Blocklist
-	GeoIP     *enrich.GeoIP
-	Proc      ProcLookup
-	NAT       NATLookup
-	Log       *slog.Logger
+	Config     *config.Config
+	Source     capture.Source
+	Store      *store.Store
+	Replay     bool   // the source is a file: use packet time and never drop
+	ReplayFile string // that file, to show the content of flows; optional
+	Nets       *discovery.Nets
+	Self       []decode.MAC
+	Resolvers  []netip.Addr
+	Blocklist  *alerts.Blocklist
+	GeoIP      *enrich.GeoIP
+	Proc       ProcLookup
+	NAT        NATLookup
+	Log        *slog.Logger
 }
 
 const (
@@ -99,6 +100,7 @@ type Engine struct {
 	pending *store.Batch
 	now     time.Time
 	ticked  time.Time
+	reading chan struct{} // limits concurrent reads of recordings
 }
 
 // countryData is stored to notice when country data appears or changes source.
@@ -118,6 +120,7 @@ func New(ctx context.Context, o Options) (*Engine, error) {
 	c := o.Config
 	e := &Engine{
 		opts: o, log: o.Log, nets: o.Nets, started: time.Now(),
+		reading:  make(chan struct{}, 2),
 		registry: discovery.NewRegistry(c.Discovery.OfflineAfter, c.Discovery.MaxDevices, o.Self...),
 		dns:      enrich.NewDNSCache(c.Enrich.DNSCache),
 		messages: make(chan message, 256), writes: make(chan *store.Batch, 4), inject: make(chan alerts.Alert, 16),

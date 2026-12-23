@@ -89,7 +89,7 @@ func Scenario(write func(ts time.Time, wireLen int, data []byte) error) error {
 	// Camera: hard-coded resolver and a password sent in the clear.
 	put(UDP(Camera, via("8.8.8.8"), 52000, 53, DNS("cam.example.cn", decode.TypeA)))
 	put(UDP(via("8.8.8.8"), Camera, 53, 52000, DNS("cam.example.cn", decode.TypeA, A("cam.example.cn", "203.0.113.9", 60))))
-	put(Conn(Camera, via("203.0.113.9"), 52001, 80, []byte("POST /login HTTP/1.1\r\nHost: cam.example.cn\r\n\r\nuser=a&password=hunter2"), []byte("HTTP/1.1 200 OK\r\n\r\n"))...)
+	put(Conn(Camera, via("203.0.113.9"), 52001, 80, []byte("POST /login HTTP/1.1\r\nHost: cam.example.cn\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 23\r\n\r\nuser=a&password=hunter2"), []byte("HTTP/1.1 200 OK\r\n\r\n"))...)
 
 	// An inbound SSH session to the NAS.
 	put(Conn(via("198.51.100.7"), NAS, 40022, 22, []byte("SSH-2.0-client\r\n"), []byte("SSH-2.0-OpenSSH_9.9\r\n"))...)

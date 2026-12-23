@@ -448,7 +448,17 @@ func (s *Store) EachFlow(ctx context.Context, q FlowQuery, fn func(*flows.Record
 		sqlText += " LIMIT ?"
 		args = append(args, q.Limit)
 	}
-	return s.query(ctx, sqlText, args, func(r *sql.Rows) error {
+	return s.query(ctx, sqlText, args, scanFlow(fn))
+}
+
+// Flow returns one flow by id.
+func (s *Store) Flow(ctx context.Context, id uint64) (f flows.Record, ok bool, err error) {
+	err = s.query(ctx, "SELECT "+flowCols+" FROM flows WHERE id=?", []any{int64(id)}, scanFlow(func(r *flows.Record) error { f, ok = *r, true; return nil }))
+	return f, ok, err
+}
+
+func scanFlow(fn func(*flows.Record) error) func(*sql.Rows) error {
+	return func(r *sql.Rows) error {
 		var f flows.Record
 		var id, start, last int64
 		var client, server, nat string
@@ -463,7 +473,7 @@ func (s *Store) EachFlow(ctx context.Context, q FlowQuery, fn func(*flows.Record
 		f.Server, _ = netip.ParseAddr(server)
 		f.NATClient, _ = netip.ParseAddr(nat)
 		return fn(&f)
-	})
+	}
 }
 
 // Flows collects matching flows.

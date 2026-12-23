@@ -202,7 +202,7 @@ func (p *prepared) close() {
 }
 
 func prepare(ctx context.Context, c *config.Config, replay string, wg *sync.WaitGroup, log *slog.Logger) (_ *prepared, err error) {
-	p := &prepared{opts: engine.Options{Config: c, Log: log, Replay: replay != ""}}
+	p := &prepared{opts: engine.Options{Config: c, Log: log, Replay: replay != "", ReplayFile: replay}}
 	defer func() {
 		if err != nil {
 			p.close()

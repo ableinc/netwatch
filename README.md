@@ -19,6 +19,9 @@ embedded database. No libpcap, no agents, no cloud.
 **Flows**
 ![Flow table with client, server, protocol, protection and bytes](screenshots/flows.png)
 
+**Content of a recorded flow**
+![Flow page with the HTTP request and response of a plaintext connection](screenshots/flow.png)
+
 **Alerts**
 ![Alert list showing a new device and an unencrypted password](screenshots/alerts.png)
 
@@ -177,7 +180,27 @@ flags. `web.listen` is `NETWATCH_WEB_LISTEN`, or `--set web.listen=…`. See
   token unless `web.metrics_no_auth` is set.
 - Alert rules saved in the UI override the file and the defaults, also after an upgrade.
 
+## Seeing the content of a flow
+
+Click a flow on the Flows page (or on a device's page) for its details and, **if it was recorded**,
+its content. HTTP/1 requests and responses are shown with headers and bodies, chunked and gzip or
+deflate bodies decoded; "Show as sent" and other protocols show each side's data as text, or
+as bytes if it is not text.
+
+By default netwatch throws packet contents away, so nothing can be shown for traffic from before a
+recording:
+
+1. Open a flow of the device, tick the authorization box and start a recording (up to 10 minutes).
+2. Repeat what caused the flow. It shows up as a new flow; click it. Its content appears while the
+   recording is still running and stays available as long as the recording is kept (7 days).
+
+Encrypted flows, which is most traffic today, stay unreadable: netwatch does not break
+encryption. With `--read`, content comes from the file being read.
+
 ## Limitations
+
+- Flow content is limited to 1 MB per flow; the recording has the rest. HTTP/2 and brotli or zstd
+  bodies are shown undecoded.
 
 - Encrypted traffic shows endpoints, sizes and usually a server name. Encrypted
   Client Hello hides the real name; DNS over HTTPS hides lookups.
@@ -220,10 +243,11 @@ blocks with offsets checked against kernel headers, conntrack parsing, probe pac
 GeoLite2 files were only imitated by a test database with the same layout.
 
 **Checked against a real system**: process attribution of the test's own sockets,
+showing flow content from recordings of synthetic live traffic,
 unprivileged capability dropping on all threads, web API and UI in headless Chrome
 (replayed data), systemd unit syntax, `list-interfaces` on one desktop with Ethernet and Wi-Fi.
 
-**Not verified**: gateway and mirror mode, promiscuous mode, the ring under load, long
+**Not verified**: flow content from a recording on a real interface, gateway and mirror mode, promiscuous mode, the ring under load, long
 runs, live conntrack, sending ARP/ICMP probes, switching
 from root to another user, the systemd unit running, the eBPF program loading, the
 arm64 binary on hardware.

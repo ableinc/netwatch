@@ -69,6 +69,12 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margi
 dt { color: var(--ink-2); }
 dd { margin: 0; overflow-wrap: anywhere; }
 pre { overflow-x: auto; margin: 0; font-size: 12px; }
+pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg { border-top: 1px solid var(--grid); padding: 10px 0; }
+.msg h3 { font-size: 13px; margin: 0 0 6px; }
+.msg h3 .sub { display: inline; margin-left: 8px; font-weight: 400; }
+.msg pre { background: var(--wash); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; max-height: 480px; overflow-y: auto; }
+summary { cursor: pointer; padding: 6px 0; }
 dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--ink); max-width: 400px; padding: 24px; }
 dialog::backdrop { background: rgba(0,0,0,.4); }
 dialog input { width: 100%; margin-top: 4px; }

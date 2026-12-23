@@ -64,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 		"GET /api/v1/devices/{id}/destinations": s.destinations,
 		"GET /api/v1/flows/live":                s.liveFlows,
 		"GET /api/v1/flows":                     s.storedFlows,
+		"GET /api/v1/flows/{id}/content":        s.flowContent,
 		"GET /api/v1/export":                    s.export,
 		"GET /api/v1/alerts":                    s.alerts,
 		"POST /api/v1/alerts/{id}/ack":          s.ackAlert,
@@ -311,6 +312,22 @@ func (s *Server) setRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	send(w, s.engine.Rules())
+}
+
+// flowContent sends what recordings hold of a flow. Like the recordings
+// themselves, it is only ever requested by a signed-in user.
+func (s *Server) flowContent(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid flow id")
+		return
+	}
+	c, ok, err := s.engine.FlowContent(r.Context(), id)
+	if err == nil && !ok {
+		fail(w, http.StatusNotFound, "no such flow")
+		return
+	}
+	s.reply(w, c, err)
 }
 
 func (s *Server) captures(w http.ResponseWriter, _ *http.Request) { send(w, s.engine.Captures()) }

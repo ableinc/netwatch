@@ -51,6 +51,7 @@ database closes. Each stage ends because its input closed.
 | `internal/capture` | AF_PACKET source, pcap read/write, filter compiler |
 | `internal/decode` | Link/IP/TCP/UDP decoding; DNS, DHCP, TLS, QUIC, SSDP, NBNS parsers |
 | `internal/flows` | Flow table: state, timeouts, LRU eviction |
+| `internal/content` | Reassembles recorded flows and decodes HTTP/1 for display |
 | `internal/enrich` | DNS correlation, protocol classification, SNI, GeoIP, plaintext checks |
 | `internal/geoip` | Embedded country and operator table: format, reader, writer |
 | `internal/discovery` | Device registry, passive extraction, OUI table, optional active probes |

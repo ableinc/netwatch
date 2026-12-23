@@ -381,6 +381,94 @@ func TestCaptureBehindRelay(t *testing.T) {
 	}
 }
 
+func TestFlowContent(t *testing.T) {
+	src := &feed{make(chan []byte)}
+	e := newEngine(t, src, false, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = e.Run(ctx) })
+	defer wg.Wait()
+	defer cancel()
+	web, router := tp.Host{MAC: tp.Router.MAC, IP: netip.MustParseAddr("93.184.216.34")}, tp.Router
+	post := []byte("POST /save HTTP/1.1\r\nHost: app\r\nContent-Length: 9\r\n\r\n{\"n\": 42}")
+	say := func(server tp.Host, port uint16) {
+		for _, f := range tp.Conn(tp.Laptop, server, port, 80, post, []byte("HTTP/1.1 204 No Content\r\n\r\n")) {
+			src.ch <- f
+		}
+	}
+	find := func(port uint16) (id uint64) {
+		eventually(t, "flow", func() bool {
+			for _, f := range e.LiveFlows(flows.Filter{}, 100) {
+				if f.ClientPort == port && f.PktsIn > 1 {
+					id = f.ID
+				}
+			}
+			return id != 0
+		})
+		return id
+	}
+	say(web, 40001) // before the recording
+	src.ch <- tp.UDP(tp.Laptop, web, 40004, 9999, []byte("first"))
+	before := find(40001)
+	eventually(t, "devices", func() bool {
+		return len(e.Registry().List()) > 1 || func() bool { src.ch <- tp.ARP(1, router, tp.Laptop.IP); return false }()
+	})
+	time.Sleep(5 * time.Millisecond) // more than the rounding of timestamps
+	// Recording both ends must not show everything twice.
+	var ids []string
+	for _, dev := range []string{tp.Laptop.MAC.String(), router.MAC.String()} {
+		c, err := e.StartCapture(dev, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+	}
+	say(router, 40002)
+	src.ch <- tp.UDP(tp.Laptop, web, 40004, 9999, []byte("second")) // the first was sent earlier
+	for _, port := range []uint16{40003, 40003} {
+		src.ch <- tp.UDP(tp.Laptop, router, port, 9999, []byte("ping"))
+	}
+	check := func(when string) {
+		t.Helper()
+		var c *FlowContent
+		eventually(t, when, func() bool {
+			var ok bool
+			var err error
+			c, ok, err = e.FlowContent(ctx, find(40002))
+			if err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			return len(c.Exchanges) == 1 && c.Exchanges[0].Response != nil && len(c.Recordings) == 2
+		})
+		if string(c.Exchanges[0].Request.Body) != `{"n": 42}` || len(c.Messages) != 2 || c.Unparsed || c.Midway {
+			t.Errorf("%s: %+v", when, c.Conversation)
+		}
+	}
+	check("while recording")
+	for _, id := range ids {
+		e.StopCapture(id)
+	}
+	check("after recording")
+	if c, _, err := e.FlowContent(ctx, find(40002)); err != nil || c.Flow.ClientPort != 40002 {
+		t.Errorf("flow %v %v", c, err)
+	}
+	if c, ok, err := e.FlowContent(ctx, before); err != nil || !ok || len(c.Messages) != 0 || len(c.Recordings) != 0 {
+		t.Errorf("a flow from before the recording: %+v %v %v", c, ok, err)
+	}
+	if _, ok, err := e.FlowContent(ctx, 1); ok || err != nil {
+		t.Errorf("unknown flow: %v %v", ok, err)
+	}
+	for _, f := range e.LiveFlows(flows.Filter{Transport: "udp"}, 10) {
+		want, late := 2, f.ClientPort == 40004
+		if late {
+			want = 1
+		}
+		if c, _, err := e.FlowContent(ctx, f.ID); err != nil || len(c.Messages) != want || c.Midway != late {
+			t.Errorf("datagrams: %+v %v", c, err)
+		}
+	}
+}
+
 func BenchmarkPipeline(b *testing.B) {
 	c := config.Default()
 	c.StateDir = b.TempDir()

@@ -177,8 +177,14 @@ func (m *captureManager) write(ctx context.Context, r *running, f *os.File) erro
 		r.bytes.Add(int64(len(p.data)) + 16)
 		return w.Write(p.time, p.wire, p.data)
 	}
+	flush := time.NewTicker(time.Second) // so that content can be shown while recording
+	defer flush.Stop()
 	for r.bytes.Load() < m.cfg.MaxBytes {
 		select {
+		case <-flush.C:
+			if err := bw.Flush(); err != nil {
+				return err
+			}
 		case p := <-r.ch:
 			if err := put(p); err != nil {
 				return err

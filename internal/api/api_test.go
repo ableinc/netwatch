@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -154,6 +155,27 @@ func TestEndpoints(t *testing.T) {
 		w := do(h, tt.method, tt.path, tt.body)
 		if w.Code != tt.code || !strings.Contains(w.Body.String(), tt.want) {
 			t.Errorf("%s %s: %d %s", tt.method, tt.path, w.Code, w.Body)
+		}
+	}
+}
+
+func TestFlowContent(t *testing.T) {
+	s, h := server(t)
+	fl, err := s.engine.Store().Flows(t.Context(), store.FlowQuery{Filter: flows.Filter{Text: "cam.example.cn", App: "http"}})
+	if err != nil || len(fl) != 1 {
+		t.Fatal(fl, err)
+	}
+	path := fmt.Sprintf("/api/v1/flows/%d/content", fl[0].ID)
+	// A replayed file is only read again if the engine was told its name.
+	if w := do(h, "GET", path, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"messages":[]`) || !strings.Contains(w.Body.String(), `"client_port":52001`) {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", path, "", func(r *http.Request) { r.Header.Del("Authorization") }); w.Code != 401 {
+		t.Errorf("without a token: %d", w.Code)
+	}
+	for p, want := range map[string]int{"/api/v1/flows/x/content": 400, "/api/v1/flows/7/content": 404} {
+		if w := do(h, "GET", p, ""); w.Code != want {
+			t.Errorf("%s: %d", p, w.Code)
 		}
 	}
 }

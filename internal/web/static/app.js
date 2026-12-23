@@ -13,7 +13,7 @@ function el(tag, attrs, ...children) {
     else if (k === 'value' || k === 'checked') n[k] = v;
     else n.setAttribute(k, v === true ? '' : v);
   }
-  n.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  n.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   return n;
 }
 const SVG = 'http://www.w3.org/2000/svg';
@@ -79,7 +79,12 @@ function openStream(params, onFlows) {
     setDevices(JSON.parse(e.data));
     if (state.render) state.render();
   });
-  if (onFlows) es.addEventListener('flows', (e) => onFlows(JSON.parse(e.data)));
+  if (onFlows) es.addEventListener('flows', (e) => {
+    if (state.pressed) return; // replacing the row under the pointer would swallow the click
+    const focused = document.activeElement?.getAttribute('href');
+    onFlows(JSON.parse(e.data));
+    if (focused && !main.contains(document.activeElement)) [...main.querySelectorAll('a')].find((a) => a.getAttribute('href') === focused)?.focus({ preventScroll: true });
+  });
   es.addEventListener('alert', () => { refreshAlertCount(); if (state.onAlert) state.onAlert(); });
   es.onerror = () => {
     $('health').textContent = 'Connection lost, retrying…';
@@ -90,6 +95,9 @@ function openStream(params, onFlows) {
     }
   };
 }
+window.addEventListener('pointerdown', () => { state.pressed = true; });
+for (const e of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(e, () => setTimeout(() => { state.pressed = false; }));
+
 function openStreamLater(params, onFlows) {
   setTimeout(() => { if (!state.stream && !$('login').open) openStream(params, onFlows); }, 5000);
 }
@@ -278,7 +286,7 @@ async function captureControls(box, d) {
     try { await api('captures', { method: 'POST', body: { device: d.id, seconds: Number(secs.value) } }); captureControls(box, d); } catch (e) { msg.textContent = e.message; }
   } }, 'Start recording');
   box.replaceChildren(
-    el('p', { class: 'muted' }, 'netwatch normally keeps metadata only. This records everything the device sends and receives, including any unencrypted content, to a pcap file on the netwatch host.'),
+    el('p', { class: 'muted' }, 'netwatch normally keeps metadata only. A recording saves everything the device sends and receives, including any unencrypted content, to a pcap file on the netwatch host.'),
     el('label', { class: 'check' }, consent, 'I am authorized to record this device’s traffic'),
     el('div', { class: 'row' }, secs, start), msg,
     table(['Started', { name: 'Size', num: 1 }, 'File'], list.map((c) => el('tr', {}, el('td', {}, dateTime(c.started)), el('td', { class: 'num' }, bytes(c.bytes)),
@@ -292,8 +300,8 @@ function flowTable(list, self) {
   const isSelf = (id) => Boolean(id && state.devices.get(id)?.self);
   const served = (f) => isSelf(f.server_device) && !isSelf(f.client_device);
   const proc = (f) => f.process && el('span', { class: 'sub' }, `${f.process} (${f.pid})${f.user ? ' · ' + f.user : ''}`);
-  return table(['Last active', 'Client', 'Server', 'Protocol', 'Protection', { name: 'Sent', num: 1 }, { name: 'Received', num: 1 }], list.map((f) => el('tr', {},
-    el('td', {}, time(f.last), f.state && el('span', { class: 'sub' }, f.state.replace('_', ' '))),
+  return table(['Last active', 'Client', 'Server', 'Protocol', 'Protection', { name: 'Sent', num: 1 }, { name: 'Received', num: 1 }], list.map((f) => el('tr', { class: 'link', onclick: (e) => { if (!e.target.closest('a') && getSelection().isCollapsed) location.hash = '#/flow/' + f.id; } },
+    el('td', {}, el('a', { href: '#/flow/' + f.id, 'aria-label': `Details of the flow last active at ${time(f.last)}` }, time(f.last)), f.state && el('span', { class: 'sub' }, f.state.replace('_', ' '))),
     el('td', { class: 'break' }, dev(f.client_device, f.client, f.client_port), !served(f) && proc(f)),
     el('td', { class: 'break' }, f.domain ? [f.domain, el('span', { class: 'sub' }, endpoint(f.server, f.server_port) + (f.domain_source === 'dns' ? ' · name from DNS' : ''))] : dev(f.server_device, f.server, f.server_port),
       served(f) && proc(f), (f.country || f.as_org) && el('span', { class: 'sub' }, [f.country, f.as_org].filter(Boolean).join(' · '))),
@@ -328,8 +336,128 @@ async function flowsView() {
   };
   text.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 300); });
   for (const s of [device, transport, encrypted, source]) s.addEventListener('change', apply);
-  main.replaceChildren(el('h1', {}, 'Flows'), el('div', { class: 'row' }, source, text, device, transport, encrypted, csv), box);
+  main.replaceChildren(el('h1', {}, 'Flows'), el('p', { class: 'muted' }, 'Select a flow to see its details, and its content if it was recorded.'), el('div', { class: 'row' }, source, text, device, transport, encrypted, csv), box);
   apply();
+}
+
+// ---- One flow ----
+
+// Characters that are invisible or reorder text are shown as codes.
+const visible = (s) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => c === '\r' ? '' : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+
+function decodeText(b) {
+  let s;
+  try { s = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b); } catch { return null; }
+  const odd = (s.match(/[\u0000-\u0008\u000e-\u001f\u007f]/g) || []).length;
+  return odd > s.length / 50 ? null : s;
+}
+
+function hexDump(b) {
+  const lines = [];
+  for (let i = 0; i < b.length; i += 16) {
+    const row = [...b.subarray(i, i + 16)];
+    const hex = row.map((x) => x.toString(16).padStart(2, '0')).join(' ');
+    lines.push(i.toString(16).padStart(6, '0') + '  ' + hex.padEnd(47) + '  ' + row.map((x) => x > 31 && x < 127 ? String.fromCharCode(x) : '.').join(''));
+  }
+  return lines.join('\n');
+}
+
+// payload shows base64 data as text if it is text, and as a hex dump otherwise.
+// full remembers across updates which parts the user asked to see in full.
+function payload(data, key, full) {
+  const b = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  const text = decodeText(b);
+  const limit = text === null ? 1024 : 8192;
+  const pre = el('pre', { class: text === null ? null : 'wrap', tabindex: 0 });
+  const show = (all) => { pre.textContent = text === null ? hexDump(all ? b : b.subarray(0, limit)) : visible(all ? text : text.slice(0, limit)); };
+  const long = (text === null ? b.length : text.length) > limit && !full.has(key);
+  show(!long);
+  const more = long && el('button', { onclick: () => { full.add(key); show(true); more.remove(); } }, `Show all ${bytes(b.length)}`);
+  return [text === null && el('p', { class: 'sub' }, 'Not text; shown as bytes.'), pre, more].filter(Boolean);
+}
+
+function httpMessage(title, m, key, full) {
+  if (!m) return el('div', { class: 'msg' }, el('h3', {}, title), el('p', { class: 'muted' }, 'Not recorded.'));
+  const compressed = m.encoding && m.encoding !== 'identity';
+  return el('div', { class: 'msg' }, el('h3', {}, title, el('span', { class: 'sub' }, time(m.time))), el('pre', { class: 'wrap', tabindex: 0 }, visible(m.head)),
+    m.body && [el('p', { class: 'sub' }, 'Body' + (compressed ? m.decoded ? `, decompressed from ${m.encoding}` : `, still compressed with ${m.encoding}` : '')), payload(m.body, key, full)],
+    m.incomplete && el('p', { class: 'sub' }, '⚠ The rest is missing: it was not recorded, is too long, or has not been sent yet.'));
+}
+
+function conversation(c, full, opened) {
+  const http = c.http || [];
+  const raw = c.messages.map((m, i) => el('div', { class: 'msg' },
+    el('h3', {}, m.from === 'client' ? 'Client → server' : 'Server → client', el('span', { class: 'sub' }, `${time(m.time)} · ${bytes(atob(m.data).length)}`)),
+    m.missing && el('p', { class: 'sub' }, `⚠ ${bytes(m.missing)} before this were not recorded.`), payload(m.data, 'raw' + i, full),
+    m.cut && el('p', { class: 'sub' }, `⚠ The last ${bytes(m.cut)} were not recorded.`)));
+  return [
+    c.midway && el('p', { class: 'muted' }, 'The connection started before the recording, so its beginning is missing.'),
+    http.flatMap((x, i) => [httpMessage('Request', x.request, 'q' + i, full), httpMessage('Response', x.response, 'r' + i, full)]),
+    http.length > 0 && c.unparsed && el('p', {}, '⚠ Part of this flow is not valid HTTP or was not recorded in full. See everything as it was sent below.'),
+    http.length > 0 || c.flow.encrypted === 'yes' ? el('details', { open: opened.raw ?? (http.length > 0 && c.unparsed), ontoggle: (e) => { opened.raw = e.target.open; } }, el('summary', {}, http.length > 0 ? 'Show as sent' : 'Show the encrypted bytes'), raw) : raw,
+    c.truncated && el('p', { class: 'muted' }, 'This flow is too long to show in full. Download the recording to see the rest.'),
+  ].flat().filter(Boolean);
+}
+
+async function flowView(id) {
+  const view = state.view;
+  if (!state.devices.size) setDevices(await api('devices'));
+  if (view !== state.view) return;
+  const title = el('h1', {}, 'Flow'), details = el('section', { class: 'panel' }), box = el('div'), record = el('section', { class: 'panel' });
+  const full = new Set(), opened = {};
+  let shown = '', recorder;
+  main.replaceChildren(el('p', { class: 'muted' }, el('a', { href: '#/flows' }, 'Flows'), ' /'), title, details,
+    el('section', { class: 'panel' }, el('h2', {}, 'Content'), box), record);
+  openStream();
+
+  const render = (c) => {
+    const f = c.flow;
+    const party = (dev, ip, port, name) => [dev ? deviceLink(dev) : name || '', (dev || name) && ' · ', endpoint(ip, port)];
+    title.textContent = `${f.client_device ? deviceName(f.client_device) : f.client} → ${f.domain || (f.server_device ? deviceName(f.server_device) : f.server)}`;
+    const info = [['Client', party(f.client_device, f.client, f.client_port)], ['Server', party(f.server_device, f.server, f.server_port, f.domain)],
+      ['Protocol', `${f.app} over ${f.transport}`], ['Protection', { yes: 'Encrypted', no: 'Plaintext', unknown: 'Unknown' }[f.encrypted]],
+      ['Warning', f.sensitive && `Unencrypted ${f.sensitive.replaceAll('_', ' ')}`], ['Location', [f.country, f.as_org].filter(Boolean).join(' · ')],
+      ['Process', f.process && `${f.process} (${f.pid})${f.user ? ' · ' + f.user : ''}`], ['State', f.active ? f.state?.replace('_', ' ') || 'active' : 'ended'],
+      ['Started', `${dateTime(f.start)} (${time(f.start)})`], ['Last active', time(f.last)], ['Sent', `${bytes(f.bytes_out)} in ${f.packets_out.toLocaleString()} packets`],
+      ['Received', `${bytes(f.bytes_in)} in ${f.packets_in.toLocaleString()} packets`]].filter(([, v]) => v);
+    details.replaceChildren(el('h2', {}, 'Details'), el('dl', {}, info.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])));
+
+    const encrypted = f.encrypted === 'yes' && el('p', {}, 'This flow is encrypted. netwatch does not break encryption, so what was said cannot be shown.');
+    const nothing = f.active && !['closed', 'reset'].includes(f.state) ? 'Nothing of this flow has been recorded so far.' : 'This flow was not recorded, so its content is gone.';
+    box.replaceChildren(...[encrypted, c.messages.length > 0 ? conversation(c, full, opened) : !encrypted && el('p', {}, nothing),
+      c.messages.length === 0 && !encrypted && el('p', { class: 'muted' }, 'netwatch only keeps metadata unless you record a device. To see content, start a recording below, then repeat what caused this flow. It will show up as a new flow.'),
+      ].flat(Infinity).filter(Boolean));
+
+    const device = state.devices.get(f.client_device) || state.devices.get(f.server_device);
+    if (device && recorder !== device.id && !state.status?.replay) {
+      recorder = device.id;
+      const controls = el('div');
+      record.replaceChildren(el('h2', {}, `Record ${deviceName(device.id)}`), controls);
+      captureControls(controls, device);
+    }
+    record.hidden = !recorder;
+  };
+
+  // A flow that just ended takes a moment to reach the database.
+  for (let misses = 0; view === state.view;) {
+    let active = false;
+    try {
+      const c = await api(`flows/${id}/content`);
+      if (view !== state.view) return;
+      misses = 0;
+      active = c.flow.active;
+      const now = JSON.stringify(c);
+      if (now !== shown && !state.pressed && getSelection().isCollapsed) { shown = now; render(c); }
+    } catch (err) {
+      if (view !== state.view || err.message === 'signed out') return;
+      if (++misses > 4 || shown) {
+        if (!shown) box.replaceChildren(el('p', {}, `Could not load this flow: ${err.message}. Flows are kept for a limited time.`));
+        return;
+      }
+    }
+    if (!active && misses === 0 && !(state.status?.capturing || []).length) return;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
 }
 
 async function alertsView() {
@@ -489,10 +617,10 @@ function route() {
   state.render = state.onAlert = null;
   closeStream();
   for (const a of document.querySelectorAll('nav a')) {
-    if (a.getAttribute('href') === '#/' + (name === 'device' ? 'devices' : name)) a.setAttribute('aria-current', 'page');
+    if (a.getAttribute('href') === '#/' + ({ device: 'devices', flow: 'flows' }[name] || name)) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
-  const views = { devices: devicesView, flows: flowsView, alerts: alertsView, settings: settingsView, device: () => deviceView(decodeURIComponent(arg || '')) };
+  const views = { devices: devicesView, flows: flowsView, alerts: alertsView, settings: settingsView, device: () => deviceView(decodeURIComponent(arg || '')), flow: () => flowView(encodeURIComponent(arg || '')) };
   refreshAlertCount();
   Promise.resolve((views[name] || devicesView)()).catch((err) => {
     if (err.message !== 'signed out') main.replaceChildren(el('p', { class: 'error' }, err.message));

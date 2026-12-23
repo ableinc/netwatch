@@ -34,6 +34,10 @@ A recording starts only on an authenticated request naming one device (for a Wi-
 extender, not the devices behind it), is limited
 in time (10 minutes) and size (100 MB), raises an alert and shows a banner in the UI.
 
+The page of a flow shows its content if a recording holds it, which can include passwords sent
+unencrypted. It is read from the recording on request, needs the same token, and is not stored
+anywhere else. netwatch does not search it for credentials or decrypt anything.
+
 netwatch makes no outbound connections, apart from active discovery if you enable it.
 Countries and network operators are looked up in data built into the binary, so no address
 leaves the machine.
@@ -42,6 +46,8 @@ leaves the machine.
 
 **Someone on the network sends hostile packets.** They control everything we
 parse. Parsers check bounds, bound recursion, counts and buffers, and are fuzzed.
+Recorded content is decoded with limits on size, count and decompression, and
+shown as text with invisible and direction-changing characters made visible.
 A parser panic is contained to its packet, counted and logged. Names lose control
 and formatting characters on ingest (terminal escapes, bidi tricks); the UI inserts
 them as text only, with a CSP that forbids inline script; CSV export defuses formulas.
